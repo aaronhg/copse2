@@ -21,6 +21,7 @@
  * @property {(n:any)=>{type:string,raw:any}[]} components
  * @property {(n:any,type:string)=>any} getComponent     // by class name; null if none
  * @property {(c:any,prop:string)=>any} readProp
+ * @property {boolean} [dottedMembers]  readProp follows `a.b` (Pixi); without it a member is one name
  * @property {(c:any,method:string,args:any[])=>any} callMethod
  * @property {(n:any)=>any} asButton                     // the Button comp, or null
  * @property {(b:any)=>boolean} isInteractable
@@ -243,7 +244,10 @@ export function splitMember(sel) {
   if (c < 0) throw new Error(`selector needs ":Comp.member" — got "${sel}"`);
   const path = sel.slice(0, c);
   const rest = sel.slice(c + 1);
-  const d = rest.indexOf('.');
+  // An engine namespace belongs to the class name: `cc.Label.string`, as coir prints it. For `sp.Skeleton` it is the only name.
+  // Never split at the LAST dot instead: a member may contain dots.
+  const ns = /^(?:cc|sp|dragonBones)\.(?=[^.]+\.)/.exec(rest);
+  const d = rest.indexOf('.', ns ? ns[0].length : 0);
   if (d < 0) throw new Error(`selector needs "Comp.member" after ':' — got "${rest}"`);
   return { path, comp: rest.slice(0, d), member: rest.slice(d + 1) };
 }
@@ -258,10 +262,15 @@ export function get(root, rt, sel) {
   const { path, comp, member } = splitMember(sel);
   const node = resolve(root, rt, path);
   if (!node) return { ok: false, ref: sel, reason: 'not-found' };
-  if (comp === 'Node') return { ok: true, ref: sel, value: rt.readProp(node, member) };
-  const c = rt.getComponent(node, comp);
+  const c = comp === 'Node' ? node : rt.getComponent(node, comp);
   if (!c) return { ok: false, ref: sel, reason: 'no-component' };
-  return { ok: true, ref: sel, value: rt.readProp(c, member) };
+  const value = rt.readProp(c, member);
+  // `Label._color.r` read a member literally named "_color.r": ok, and no value. That looked like an answer.
+  if (value === undefined && (rt.dottedMembers ? /\[/ : /[.[]/).test(member)) {
+    const first = member.split(/[.[]/)[0];
+    return { ok: false, ref: sel, reason: 'member-path', hint: `a selector reads one whole member: read "${path}:${comp}.${first}" and take the rest from its value` };
+  }
+  return { ok: true, ref: sel, value };
 }
 
 /** Call `path:Comp.method(...args)` directly (drive any game logic, not just buttons). */

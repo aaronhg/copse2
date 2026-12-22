@@ -104,6 +104,11 @@ export const MUTANTS = [
   { name: 'package: an export renamed under its consumers', file: 'package.json', find: '"./inject-cocos-probe"', replace: '"./inject-probe"', by: SAYS },
   { name: 'package: an export nothing builds', file: 'package.json', find: '"./dist/copse.inject.pixi.js"', replace: '"./dist/copse.inject.pixijs.js"', by: SAYS },
 
+  { name: 'selector: the engine prefix is taken for the class', ...CORE, find: "ns ? ns[0].length : 0", replace: "0" },
+  { name: 'selector: sp. is not a namespace', ...CORE, find: "(?:cc|sp|dragonBones)", replace: "(?:cc|dragonBones)" },
+
+  { name: 'get: a path into a member is ok without a value', ...CORE, find: "(rt.dottedMembers ? /\\[/ : /[.[]/).test(member)", replace: "false" },
+
   // ---- copse2 must not harm what it looks at
   { name: 'probe: loads the engine itself while the page is loading', file: 'src/drivers/puppeteer.js', find: "System.get ? System.get(System.resolve('cc')) : !(cc && cc.director) && document.readyState === 'complete' ? await", replace: "true ? await", by: ['test/probe-harmless.test.js'] },
   { name: 'probe: imports before the page is complete', file: 'src/drivers/puppeteer.js', find: "document.readyState === 'complete' ? await", replace: "true ? await", by: ['test/probe-harmless.test.js'] },

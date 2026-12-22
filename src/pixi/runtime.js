@@ -67,6 +67,7 @@ export function pixiRuntime(app, root) {
     },
     // `string` is copse2's Label member name (Cocos's cc.Label.string); on Pixi it's `.text`. Dotted
     // paths are resolved here rather than in core so the Cocos layer is untouched.
+    dottedMembers: true,
     readProp: (c, p) => {
       if (p === 'string' && typeof c.text === 'string') return c.text;
       return String(p).includes('.') ? readPath(c, p) : c[p];

@@ -4,7 +4,7 @@
 // coir EMITS (locSelector / tree) must resolve in copse2. See docs/SELECTORS.md for the matrix.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { resolve, get, call } from '../src/core/index.js';
+import { resolve, get, call, splitMember } from '../src/core/index.js';
 
 const node = (name, children = [], comps = []) => ({ name, children, comps, active: true });
 const rt = {
@@ -78,6 +78,38 @@ test('grammar: malformed member selectors throw (missing ":" or ".")', () => {
   const s = tree();
   assert.throws(() => get(s, rt, 'Canvas/Score'), /:Comp\.member/);     // no ':'
   assert.throws(() => get(s, rt, 'Canvas/Score:Label'), /Comp\.member/); // no '.' after ':'
+});
+
+// ---- engine namespaces ------------------------------------------------------------------
+test('grammar: an engine namespace is part of the class name; anything else splits at the first dot', () => {
+  const parts = (s) => { const { comp, member } = splitMember(`A/B:${s}`); return [comp, member]; };
+  assert.deepEqual(parts('cc.Label._string'), ['cc.Label', '_string']);
+  assert.deepEqual(parts('sp.Skeleton.timeScale'), ['sp.Skeleton', 'timeScale']);
+  assert.deepEqual(parts('dragonBones.Thing.timeScale'), ['dragonBones.Thing', 'timeScale']);
+  assert.deepEqual(parts('Label.string'), ['Label', 'string']);
+  assert.deepEqual(parts('Thing.a.b'), ['Thing', 'a.b'], 'a member may contain dots');
+  assert.deepEqual(parts('cc.gold'), ['cc', 'gold'], 'a component that is itself called cc');
+  assert.deepEqual(parts('ccLabel.string'), ['ccLabel', 'string']);
+});
+
+test('get / call: a component selector as coir prints it reads the same component', () => {
+  const host = node('Hud', [], [{ type: 'cc.Label', _string: 'hi', shout(s) { return this._string + s; } }, { type: 'sp.Skeleton', timeScale: 2 }]);
+  const s = node('Scene', [host]);
+  assert.equal(get(s, rt, 'Hud:cc.Label._string').value, 'hi');
+  assert.equal(get(s, rt, 'Hud:Label._string').value, 'hi');
+  assert.equal(get(s, rt, 'Hud:sp.Skeleton.timeScale').value, 2);
+  assert.equal(call(s, rt, 'Hud:cc.Label.shout', ['!']).ok, true);
+});
+
+test('get: a path into a member is refused, not answered with ok and no value', () => {
+  const s = node('Scene', [node('Hud', [], [{ type: 'cc.Label', _color: { r: 9 }, list: [1], none: undefined, 'odd.name': 5 }])]);
+  for (const sel of ['Hud:Label._color.r', 'Hud:cc.Label._color.r', 'Hud:Label.list[0]', 'Hud:Node.position.x']) {
+    const r = get(s, rt, sel); assert.equal(r.ok, false, sel); assert.equal(r.reason, 'member-path', sel);
+  }
+  assert.match(get(s, rt, 'Hud:cc.Label._color.r').hint, /"Hud:cc\.Label\._color"/);
+  assert.equal(get(s, rt, 'Hud:Label.none').ok, true, 'a plain member may be undefined');
+  assert.equal(get(s, rt, 'Hud:Label.odd.name').value, 5, 'a member whose name has a dot is still read');
+  assert.equal(get(s, { ...rt, dottedMembers: true }, 'Hud:Label.a.b').ok, true, 'Pixi follows dotted paths itself');
 });
 
 // ---- interop corpus: selectors coir emits must resolve in copse2 -------------------------

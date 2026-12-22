@@ -16,7 +16,9 @@ Parent/Child[i]                i-th among same-name siblings (0-based, child ord
 Parent/Child:Comp.member       a component member (property or method) on that node
 ```
 
-`Comp` is a component class name (`Label`, `Button`, or a custom script class). A node path
+`Comp` is a component class name (`Label`, `Button`, or a custom script class). The engine's prefix may stay on, as coir
+prints it: `cc.Label.string` is `Label.string`. `sp.` and `dragonBones.` must stay on (`sp.Skeleton.timeScale`): the engine
+has no other name for those. Serialized members such as `_string` can be read too. A node path
 segment with no `[i]` means the **first** same-name sibling. These resolve identically in both
 tools — they're the interoperable contract (guarded by the interop corpus in the test).
 
@@ -26,7 +28,7 @@ tools — they're the interoperable contract (guarded by the interop corpus in t
 |---|---|---|---|
 | `#N` absolute array index (`#14`, `#4._string`) | ✅ | ❌ | No stable index at runtime (the live tree isn't the serialized `__id__` array). |
 | `[i]` on **components** (`Fx:cc.Sprite[1]`) | ✅ | ❌ | copse2 addresses one component by class name; same-type disambiguation isn't exposed. |
-| `[i]` / `.i` on **array elements** (`Btn:cc.Button.clickEvents[0].handler`) | ✅ | ❌ | copse2 reads a whole member; drill into the returned value yourself. |
+| `[i]` / `.i` on **array elements** (`Btn:cc.Button.clickEvents[0].handler`) | ✅ | ❌ | copse2 reads a whole member; drill into the returned value yourself. On Cocos the same goes for `Label._color.r`. `get` answers `member-path`. |
 | Literal-first node match (a node actually named `Cell[0]`) | ✅ (full-path-first) | ❌ | copse2's parser **always** treats a trailing `[i]` as an index, so it can't address a node whose name literally ends in `[0]`. |
 | Real component class names (`cc.Label`, `ShopController`) | ✅ (from source/`.meta`) | ⚠️ minified | Release builds mangle `constructor.name` to `t`/`e`/`n`. coir keeps the real name; `getComponent('Label')` and serialized ClickEvent handler names still resolve at runtime. |
 
