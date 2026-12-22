@@ -1,0 +1,83 @@
+{
+  "name": "copse2",
+  "version": "0.1.0",
+  "description": "Let an AI agent (or a test) work inside a running Cocos or PixiJS canvas game: a reliable session, an eval context with per-game profiles, real browser input, and scripts that replay in CI. Runtime sibling to coir.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aaronhg/copse2.git"
+  },
+  "homepage": "https://github.com/aaronhg/copse2#readme",
+  "bugs": {
+    "url": "https://github.com/aaronhg/copse2/issues"
+  },
+  "type": "module",
+  "exports": {
+    ".": "./src/index.js",
+    "./sensors": "./src/sensors/pixel.js",
+    "./driver-puppeteer": "./src/drivers/puppeteer.js",
+    "./harness": "./src/harness.js",
+    "./mcp": "./src/mcp/server.js",
+    "./inject-cocos": "./dist/copse.inject.cocos.js",
+    "./inject-cocos-probe": "./dist/copse.inject.cocos.probe.js",
+    "./inject-pixi": "./dist/copse.inject.pixi.js",
+    "./pixi": "./src/pixi/runtime.js",
+    "./package.json": "./package.json"
+  },
+  "bin": {
+    "copse2": "src/cli.js"
+  },
+  "files": [
+    "src",
+    "dist"
+  ],
+  "scripts": {
+    "test": "node --import ./checks/no-chrome.mjs --test $(ls test/*.test.js | grep -v '\\.l2\\.')",
+    "test:l2": "node --test test/*.l2.test.js",
+    "test:l2:attach": "node --import ./test/helpers/l2-attach.mjs --test test/*.l2.test.js",
+    "test:all": "node --test test/*.test.js",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src",
+    "lint:prune": "eslint src --prune-suppressions",
+    "deid": "node checks/deid.mjs",
+    "mutants": "node checks/mutants.mjs",
+    "check": "node checks/run.mjs",
+    "prepare": "npm run build",
+    "build": "npm run build:cocos && npm run build:cocos-probe && npm run build:pixi",
+    "build:cocos": "esbuild src/cocos/inject.js --bundle --minify --format=iife --outfile=dist/copse.inject.cocos.js --banner:js='/* copse inject bundle — Cocos, full: eval context + profiles + the driver surface + the load surface (a superset of copse.inject.cocos.probe.js). Exposes globalThis.copse and auto-installs window.__copse once cc is live. Rebuild: npm run build */'",
+    "build:cocos-probe": "esbuild src/cocos/inject-probe.js --bundle --minify --format=iife --outfile=dist/copse.inject.cocos.probe.js --banner:js='/* copse inject bundle — Cocos, probe: the load surface for a metrics / --until driver (loadMetrics, until, record, find, press, reachable; probe() = the coupling self-diagnostic). A strict subset of copse.inject.cocos.js. Auto-installs window.__copse once cc is live. Rebuild: npm run build */'",
+    "build:pixi": "esbuild src/pixi/inject.js --bundle --minify --format=iife --outfile=dist/copse.inject.pixi.js --banner:js='/* copse inject bundle (pixi) — PixiJS 8. Arms globalThis.__PIXI_APP_INIT__ FIRST (pre-boot capture, zero game cooperation), then auto-installs window.__copse. See docs/ENGINES.md. Rebuild: npm run build */'"
+  },
+  "keywords": [
+    "cocos",
+    "cocos-creator",
+    "canvas",
+    "game-testing",
+    "qa",
+    "integration-test",
+    "ai",
+    "pixi",
+    "pixijs",
+    "mcp",
+    "cdp",
+    "puppeteer",
+    "eval",
+    "canvas-game"
+  ],
+  "license": "MIT",
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "esbuild": "^0.28.1",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.1",
+    "puppeteer-core": "^24.43.1",
+    "typescript": "^5.4.0"
+  },
+  "peerDependencies": {
+    "puppeteer-core": ">=22"
+  },
+  "peerDependenciesMeta": {
+    "puppeteer-core": {
+      "optional": true
+    }
+  }
+}

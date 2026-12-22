@@ -1,0 +1,38 @@
+{
+  "src/cli.js": {
+    "own/silent-catch": {
+      "count": 1
+    }
+  },
+  "src/cocos/reachable.js": {
+    "own/silent-catch": {
+      "count": 2
+    }
+  },
+  "src/core/bridge.js": {
+    "own/silent-catch": {
+      "count": 1
+    }
+  },
+  "src/core/sampler.js": {
+    "own/silent-catch": {
+      "count": 2
+    }
+  },
+  "src/drivers/puppeteer.js": {
+    "own/silent-catch": {
+      "count": 14
+    },
+    "own/wait-has-reason": {
+      "count": 4
+    }
+  },
+  "src/pixi/press.js": {
+    "own/silent-catch": {
+      "count": 1
+    },
+    "own/wait-has-reason": {
+      "count": 1
+    }
+  }
+}

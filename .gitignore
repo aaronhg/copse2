@@ -1,0 +1,18 @@
+node_modules/
+.DS_Store
+dist/
+.mcp.json
+# harvested third-party game data + fetched bundles — NEVER commit (public repo; contains
+# operator/game/host identifiers + copyrighted assets). Covers harvest/, harvest-headed/, etc.
+harvest*/
+# local Cocos engine source checkouts (git clone per version → reference/cocos/<ver>) used to
+# validate copse2's internal-field assumptions + build real-engine test fixtures. Third-party,
+# hundreds of MB each — a local reference, never vendored into copse2.
+reference/
+# this machine's profiles (eval-context helpers + enter recipe per framework / game template) — auto-loaded by the
+# driver, injected into the game. Game-/vendor-specific, so it stays LOCAL: core ships no framework
+# knowledge. The git-tracked copse.profiles.example.mjs documents the format with a made-up framework.
+copse.profiles.mjs
+
+# the evidence page `npm run check` writes
+.check/

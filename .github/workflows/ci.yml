@@ -1,0 +1,43 @@
+name: CI
+
+# The checks that need no browser, on every push to main and every PR — the same commands as `npm run check`
+# (docs/QUALITY.md says what each one is for). Pure Node over fake trees and a fake Chrome: no browser, no API key.
+# The page of evidence lands in the run's summary.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # the de-id check reads the messages of commits that are not on main yet
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run check -- --fast
+      - if: always()
+        run: cat .check/report.md >> "$GITHUB_STEP_SUMMARY"
+
+  # in its own job: it runs the tests some 25 times over, on copies, and would slow the answer above down
+  mutants:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run mutants
