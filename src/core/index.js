@@ -25,6 +25,7 @@
  * @property {(c:any,method:string,args:any[])=>any} callMethod
  * @property {(n:any)=>any} asButton                     // the Button comp, or null
  * @property {(b:any)=>boolean} isInteractable
+ * @property {(n:any)=>boolean} [touchable]             // OPTIONAL: no Button, but it has a press listener of its own (a mask that only swallows touches doesn't count)
  * @property {(b:any)=>{target?:string,component?:string,handler?:string,data?:any}[]} clickHandlers
  * @property {(b:any)=>number} fireClickHandlers         // run serialized clickEvents; returns count
  * @property {(n:any,b:any)=>void} emitClick             // emit CLICK for code-registered listeners
@@ -66,7 +67,7 @@ function segsOf(kids, rt) {
 
 /**
  * Visit the tree depth-first in document order: `visit(node, ref, active)`, where returning `true` ends the
- * whole walk. An inactive node ends its subtree unless `includeInactive`.
+ * whole walk (and is what walkTree then returns). An inactive node ends its subtree unless `includeInactive`.
  * @param {any} root @param {Runtime} rt @param {(node:any, ref:string, active:boolean)=>any} visit @param {{includeInactive?:boolean}} [opts]
  */
 export function walkTree(root, rt, visit, { includeInactive = false } = {}) {
@@ -81,7 +82,7 @@ export function walkTree(root, rt, visit, { includeInactive = false } = {}) {
     }
     return false;
   };
-  if (root) kidsOf(root, '');   // a not-yet-booted / mid-swap / torn-down scene (getScene()===null) → nothing, never a null-tree crash
+  return !!root && kidsOf(root, '');   // a not-yet-booted / mid-swap / torn-down scene (getScene()===null) → nothing, never a null-tree crash
 }
 
 // Drop empty fields from a click handler descriptor (target/data are usually "").
@@ -98,7 +99,7 @@ const slimClick = (h) => {
  * Structured view of the live tree: one slim descriptor per node, keyed by a paste-able
  * `ref` (the node's bare name is just the ref's last segment, so it's not repeated).
  * Only non-default fields are emitted: `active` only when false; `button`/`interactable`/
- * `click` on buttons; `label` when a Label is present; `reachable`(+`blockedBy` when
+ * `click` on buttons; `touch` on a node that only has press listeners; `label` when a Label is present; `reachable`(+`blockedBy` when
  * covered); `codeHandlers` when any. Raw `components` are OFF by default (`{components:true}`
  * to include — they're minified noise on release builds).
  * @param {any} root @param {Runtime} rt
@@ -116,7 +117,8 @@ export function snapshot(root, rt, { onlyInteractive = false, includeInactive = 
     const labelStr = label ? rt.readProp(label, 'string') : undefined;
     const ch = rt.codeHandlers ? rt.codeHandlers(node) : null;
     const hasCode = !!(ch && ch.length);
-    const keep = onlyInteractive ? !!btn : relevant ? (!!btn || labelStr != null || hasCode) : true;
+    const touch = !btn && hasCode && !!rt.touchable && rt.touchable(node);   // a button in all but the component
+    const keep = onlyInteractive ? !!btn || touch : relevant ? (!!btn || labelStr != null || hasCode) : true;
     if (keep) {
       const desc = { ref: path };
       if (!active) desc.active = false;                                 // omit when true (the default)
@@ -128,6 +130,8 @@ export function snapshot(root, rt, { onlyInteractive = false, includeInactive = 
       if (components) desc.components = rt.components(node).map((c) => c.type);
       if (btn) {
         desc.button = true; desc.interactable = rt.isInteractable(btn); desc.click = rt.clickHandlers(btn).map(slimClick);
+      } else if (touch) desc.touch = true;
+      if (btn || touch) {
         if (reach) { const r = reach(node); desc.reachable = r.reachable; if (r.reachable === false && r.blockedBy) desc.blockedBy = r.blockedBy; if (r.occludedBy) desc.occludedBy = r.occludedBy; if (r.visible === false) desc.visible = false; }
       }
       if (labelStr != null) desc.label = labelStr;
@@ -164,7 +168,7 @@ export function resolve(root, rt, path) {
  * registered `node.on(CLICK, …)` listeners fire too). If nothing was serialized
  * (`fired===0`) — typical of buttons wired via raw `touch-start/end` rather than
  * `click` (e.g. some games) — synthesize a tap so they actuate too (`rt.emitTouch`,
- * best-effort, engine-only). Honors `interactable` unless `force`. Returns
+ * best-effort, engine-only). A node without a Button but with a press listener of its own (`rt.touchable`) gets the same tap. Honors `interactable` unless `force`. Returns
  * `{ok, ref, fired, touched?}` or `{ok:false, ref, reason}`.
  * NOTE this tests the handler LOGIC, not whether a player could reach the button. By default z-order /
  * overlap / on-screen are NOT checked (see README "What it can't test"); pass `reachableGate:true` to refuse
@@ -176,8 +180,8 @@ export function press(root, rt, path, { force = false, reachableGate = false } =
   const node = resolve(root, rt, path);
   if (!node) return { ok: false, ref: path, reason: 'not-found' };
   const btn = rt.asButton(node);
-  if (!btn) return { ok: false, ref: path, reason: 'not-a-button' };
-  if (!force && !rt.isInteractable(btn)) return { ok: false, ref: path, reason: 'disabled' };
+  if (!btn && !(rt.touchable && rt.touchable(node))) return { ok: false, ref: path, reason: 'not-a-button' };
+  if (btn && !force && !rt.isInteractable(btn)) return { ok: false, ref: path, reason: 'disabled' };
   // OPT-IN reachability gate — the same reachability signal `execute` reports as a fact, here on the bare
   // primitive (so MCP/CLI `press` can refuse driving a button a player can't reach: covered / off-screen). OFF by
   // default, because copse2's whole point is to drive the handler LOGIC regardless of reachability (`force`
@@ -186,10 +190,10 @@ export function press(root, rt, path, { force = false, reachableGate = false } =
     const r = rt.reachable(node);
     if (r.reachable === false) return { ok: false, ref: path, reason: 'unreachable', blockedBy: r.blockedBy ?? null };
   }
-  const fired = rt.fireClickHandlers(btn);
+  const fired = btn ? rt.fireClickHandlers(btn) : 0;
   const code = (rt.codeHandlers ? rt.codeHandlers(node) : null) || [];
-  const droveClick = code.some((h) => h.type === 'click'); // a real user on('click') that emitClick will reach
-  rt.emitClick(node, btn);
+  const droveClick = !!btn && code.some((h) => h.type === 'click'); // a real user on('click') that emitClick will reach
+  if (btn) rt.emitClick(node, btn);
   const res = { ok: true, ref: path, fired };
   // Synthesize a tap ONLY when nothing else drove the button (no serialized clickEvent AND no code on('click')).
   let touched = false;
@@ -205,7 +209,7 @@ export function press(root, rt, path, { force = false, reachableGate = false } =
   // code-registered)? drove:'nothing' + wired:false = a button wired to NOTHING (dead — a real finding);
   // drove:['touch'] + wired:false = a synthetic tap into a button with no visible handler (suspect, verify).
   if (!drove.length || drove.includes('touch')) {
-    res.wired = ((rt.clickHandlers ? rt.clickHandlers(btn) : []).length > 0) || code.length > 0;
+    res.wired = ((btn && rt.clickHandlers ? rt.clickHandlers(btn) : []).length > 0) || code.length > 0;
   }
   return res;
 }
@@ -252,6 +256,18 @@ export function splitMember(sel) {
   return { path, comp: rest.slice(0, d), member: rest.slice(d + 1) };
 }
 
+/** splitMember for the calls that answer `{ok:false, reason}`: a selector that can't be read is an answer like the others. */
+export function parseMember(sel) {
+  try { return splitMember(sel); } catch (e) {
+    const own = /^([^:]*)\.(_[^./:]+)$/.exec(String(sel));   // `Canvas/Title._lpos`: how coir writes a node's own property
+    return { bad: { ok: false, ref: sel, reason: 'bad-selector', error: e.message + (own ? `. For the node's own property: "${own[1]}:Node.${own[2]}"` : '') } };
+  }
+}
+/** `X:cc.Label` reads as component "cc", member "Label". No such component → the member name was forgotten. */
+const noComponent = (sel, comp, member) => (/^(?:cc|sp|dragonBones)$/.test(comp) && /^\w+$/.test(member)
+  ? { ok: false, ref: sel, reason: 'no-member', hint: `"${comp}.${member}" is a component: add the member, "${sel}.<member>"` }
+  : { ok: false, ref: sel, reason: 'no-component' });
+
 /**
  * Read `path:Comp.prop` for assertions. The pseudo-component `Node` reads a NODE
  * intrinsic instead of a component member, e.g. `Canvas/Panel:Node.active` →
@@ -259,11 +275,12 @@ export function splitMember(sel) {
  * @param {any} root @param {Runtime} rt @param {string} sel
  */
 export function get(root, rt, sel) {
-  const { path, comp, member } = splitMember(sel);
+  const { path, comp, member, bad } = parseMember(sel);
+  if (bad) return bad;
   const node = resolve(root, rt, path);
   if (!node) return { ok: false, ref: sel, reason: 'not-found' };
   const c = comp === 'Node' ? node : rt.getComponent(node, comp);
-  if (!c) return { ok: false, ref: sel, reason: 'no-component' };
+  if (!c) return noComponent(sel, comp, member);
   const value = rt.readProp(c, member);
   // `Label._color.r` read a member literally named "_color.r": ok, and no value. That looked like an answer.
   if (value === undefined && (rt.dottedMembers ? /\[/ : /[.[]/).test(member)) {
@@ -275,11 +292,12 @@ export function get(root, rt, sel) {
 
 /** Call `path:Comp.method(...args)` directly (drive any game logic, not just buttons). */
 export function call(root, rt, sel, args = []) {
-  const { path, comp, member } = splitMember(sel);
+  const { path, comp, member, bad } = parseMember(sel);
+  if (bad) return bad;
   const node = resolve(root, rt, path);
   if (!node) return { ok: false, ref: sel, reason: 'not-found' };
   const c = rt.getComponent(node, comp);
-  if (!c) return { ok: false, ref: sel, reason: 'no-component' };
+  if (!c) return noComponent(sel, comp, member);
   // A green {ok:true} must mean the method EXISTED and ran — not "value:undefined because it's missing/typo'd"
   // (the old behaviour made a misspelled method indistinguishable from a real void method).
   if (typeof rt.readProp(c, member) !== 'function') return { ok: false, ref: sel, reason: 'no-method' };

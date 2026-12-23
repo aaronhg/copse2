@@ -186,7 +186,7 @@ test('press: reachableGate refuses a covered button (opt-in); OFF by default; fo
 
 test('member selector validation', () => {
   const { scene } = fixture();
-  assert.throws(() => get(scene, fakeRuntime(), 'Canvas/Score'), /Comp\.member/);
+  assert.equal(get(scene, fakeRuntime(), 'Canvas/Score').reason, 'bad-selector');
 });
 
 test('snapshot: optional codeHandlers + reachability attach only when the runtime supplies them', () => {

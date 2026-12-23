@@ -13,6 +13,10 @@ import { installProbe, findCC } from './runtime.js';
 const g = /** @type {any} */ (globalThis);
 const findCc = () => findCC(g);
 
+// For a page or a Node context whose `cc` is not the one to use: copse.install(cc). The full bundle's `copse` has more: keep that.
+let chosen = false;   // somebody installed by hand: the search below must not put window.cc back
+if (!g.copse) g.copse = { install: (/** @type {any} */ cc, /** @type {any} */ target) => { chosen = true; return installProbe(cc, target); }, findCC };
+
 /** Install once `cc` is reachable. @returns {boolean} whether it installed. */
 function tryInstall() {
   const cc = findCc();
@@ -26,6 +30,6 @@ if (!tryInstall()) {
   // (a released, tree-shaken build, or a non-Cocos frame).
   let tries = 0;
   const id = setInterval(() => {
-    if (tryInstall() || ++tries >= 600) clearInterval(id);
+    if (chosen || tryInstall() || ++tries >= 600) clearInterval(id);
   }, 16);
 }

@@ -119,10 +119,11 @@ async function execStep(driver, step, gates) {
  * @returns {{unreachable:Array<{ref:string, blockedBy:any}>, errored:Array<{ref:string, error:string}>, undriven:Array<{ref:string}>, uncertain:Array<{ref:string, why:string}>, visual:Array<{press:string, node:string, reason:string}>}}
  */
 export function extractFacts(steps) {
+  const THREW = new Set(['threw', 'bad-selector']);   // both carry `error`; a selector nobody can read must not pass in silence
   const S = steps || [];
   return {
     unreachable: S.filter((s) => s.result && s.result.unreachable).map((s) => ({ ref: s.step.ref, blockedBy: s.result.unreachable })),
-    errored: S.filter((s) => s.result && ((s.result.errors && s.result.errors.length) || s.result.reason === 'threw')).map((s) => ({ ref: s.step.ref || s.step.sel || s.step.op, error: s.result.reason === 'threw' ? s.result.error : s.result.errors[0].text })),
+    errored: S.filter((s) => s.result && ((s.result.errors && s.result.errors.length) || THREW.has(s.result.reason))).map((s) => ({ ref: s.step.ref || s.step.sel || s.step.op, error: THREW.has(s.result.reason) ? s.result.error : s.result.errors[0].text })),
     undriven: S.filter((s) => s.result && s.result.drove === 'nothing').map((s) => ({ ref: s.step.ref })),
     uncertain: S.filter((s) => s.result && s.result.uncertain).map((s) => ({ ref: s.step.ref, why: s.result.uncertain })),
     visual: S.filter((s) => s.result && s.result.blankVisual).flatMap((s) => s.result.blankVisual.map((b) => ({ press: s.step.ref || s.step.sel || s.step.op, node: b.ref, reason: b.reason }))),

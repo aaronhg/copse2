@@ -13,7 +13,8 @@
 import { snapshot, resolve, press, get, call } from '../core/index.js';
 import { cocosRuntime, install, findCC, startLogCapture } from './runtime.js';
 
-const copse = { snapshot, resolve, press, get, call, cocosRuntime, install, findCC, startLogCapture };
+let chosen = false;   // somebody installed by hand: the search below must not put window.cc back
+const copse = { snapshot, resolve, press, get, call, cocosRuntime, install: (/** @type {any} */ cc, /** @type {any} */ target) => { chosen = true; return install(cc, target); }, findCC, startLogCapture };
 
 const g = /** @type {any} */ (globalThis);
 
@@ -36,7 +37,7 @@ const findCc = () => findCC(g);
 function tryInstall() {
   const cc = findCc();
   if (!cc) return false;
-  copse.install(cc);
+  install(cc);
   return true;
 }
 
@@ -45,6 +46,6 @@ if (!tryInstall()) {
   // that has no `cc` (e.g. a released, tree-shaken build).
   let tries = 0;
   const id = setInterval(() => {
-    if (tryInstall() || ++tries >= 600) clearInterval(id);
+    if (chosen || tryInstall() || ++tries >= 600) clearInterval(id);
   }, 16);
 }

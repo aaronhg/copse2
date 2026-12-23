@@ -34,10 +34,10 @@ const walkUntil = (root, fn) => {
  * @param {any} cc
  * @param {any} [win] the install target the profile state lives on (install passes its `target`);
  *                    defaults to globalThis. Must match install's target, or the profile read misdiagnoses.
- * @returns {{version:string, classes:Record<string,boolean>, reach:object, events:object, touch:object, profile:object, ok:boolean}}
+ * @returns {{version:string, classes:Record<string,boolean>, reach:object, events:object, touch:object, profile:object, warnings?:string[], ok:boolean}}
  */
 export function probe(cc, win = (typeof globalThis !== 'undefined' ? globalThis : {})) {
-  const version = (cc && cc.ENGINE_VERSION) || '?';
+  const version = (cc && (cc.ENGINE_VERSION || cc.VERSION)) || '?';
 
   // (0) app profile — which copse2 profile applies to this page (copse.profiles.mjs, see src/core/profile.js),
   // read off the SAME target install stored it on (win) — not always globalThis (an embedding/test may
@@ -116,5 +116,9 @@ export function probe(cc, win = (typeof globalThis !== 'undefined' ? globalThis 
     NodeEventType: !!(cc.Node && cc.Node.EventType), // TOUCH_START/END constants emitTouch reads
   };
 
-  return { version, classes, reach, events, touch, profile, ok: true };
+  // A `cc` that lacks these still installs and mostly answers, so nothing else would say it.
+  const missing = ['UITransform', 'UIOpacity', 'BlockInputEvents', 'EventTouch'].filter((k) => !classes[k] && !(k === 'EventTouch' && touch.EventTouch !== 'absent'));
+  const warnings = missing.length ? [`this cc has no ${missing.join(', ')}: it is the engine's legacy object (window.cc), or a release build that dropped them. Reachability may be wrong. If the page has the whole engine module, use it: copse.install(module)`] : [];
+
+  return { version, classes, reach, events, touch, profile, ...(warnings.length ? { warnings } : {}), ok: true };
 }

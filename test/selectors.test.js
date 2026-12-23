@@ -74,10 +74,16 @@ test('grammar ADDITION: the `Node` pseudo-component reads a node intrinsic (cops
   assert.equal(get(s, rt, 'Canvas/Score:Node.active').value, true);
 });
 
-test('grammar: malformed member selectors throw (missing ":" or ".")', () => {
+test('grammar: a member selector that can\'t be read is an answer, not a throw (missing ":" or ".")', () => {
   const s = tree();
-  assert.throws(() => get(s, rt, 'Canvas/Score'), /:Comp\.member/);     // no ':'
-  assert.throws(() => get(s, rt, 'Canvas/Score:Label'), /Comp\.member/); // no '.' after ':'
+  for (const f of [get, call]) for (const sel of ['Canvas/Score', 'Canvas/Score:Label']) {
+    const r = f(s, rt, sel); assert.equal(r.ok, false); assert.equal(r.reason, 'bad-selector'); assert.match(r.error, /Comp\.member/);
+  }
+  assert.match(get(s, rt, 'Canvas/Score._lpos').error, /"Canvas\/Score:Node\._lpos"/, 'the way coir writes it: say how to write it here');
+  assert.doesNotMatch(get(s, rt, 'Canvas/Score.string').error, /own property/, 'a guess that would be wrong is not offered');
+  assert.throws(() => splitMember('Canvas/Score'), /:Comp\.member/);
+  const r = get(s, rt, 'Canvas/Score:cc.Label'); assert.equal(r.reason, 'no-member'); assert.match(r.hint, /Score:cc\.Label\.<member>/);
+  assert.equal(get(s, rt, 'Canvas/Score:Nope.x').reason, 'no-component');
 });
 
 // ---- engine namespaces ------------------------------------------------------------------

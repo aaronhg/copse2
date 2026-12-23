@@ -18,7 +18,7 @@ const { steps, facts } = await execute(driver, [
 | fact | shape | meaning |
 |---|---|---|
 | `unreachable` | `[{ref, blockedBy}]` | pressed, but a player could not have reached it |
-| `errored` | `[{ref, error}]` | the step threw, or its handler logged an error |
+| `errored` | `[{ref, error}]` | the step threw, its selector can't be read (`bad-selector`), or its handler logged an error |
 | `undriven` | `[{ref}]` | nothing was wired behind it |
 | `uncertain` | `[{ref, why}]` | `reachable:'unsure'`, occluded, or a tap with no visible handler: verify |
 | `visual` | `[{press, node, reason}]` | became active but was not drawn (`blank`, `offscreen`) |
@@ -44,4 +44,10 @@ In the page (from an `eval`: `__copse.patch(…)`), `patch(sel, {before, after, 
 `{trace:true}` records its calls instead; `patch_calls()` without a selector merges all traced methods into one timeline:
 `i` order (counted on entry), `d` depth, `t` ms since the first patch, `dt` since the row before, `args` or the
 result of `label`, and `ret` or `threw`. `label: '(args, self) => …'` runs before the method and replaces `args`.
+
+Not on a node? Give the object: `patch([obj, 'method'], {trace: true, name: 'shop.open'})`, for a framework's objects, a class's
+prototype or `Math`. Same timeline, same `patch_clear`; `name` defaults to `Class.method`. In the page only, an object can't be
+sent as JSON. A listener that was registered before keeps the old function: patch what dispatches it. An empty trace is
+no proof that nothing ran.
+
 `patch_clear()` puts everything back. A re-injection drops patches; `logs` says so.

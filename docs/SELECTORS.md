@@ -37,11 +37,14 @@ tools — they're the interoperable contract (guarded by the interop corpus in t
 picks the first** (`[0]`). Prefer an explicit `[i]` for selectors you hand between the tools. (coir's
 `test/selectors.test.js` asserts the refusal; copse2's asserts the first-pick.)
 
+A selector that can't be read answers `{ok:false}` like any other failure: `bad-selector` (no `:Comp.member`), `no-member`
+(`X:cc.Label`, the member is missing), `no-component`, `member-path`, `not-found`.
+
 ## What copse2 ADDS
 
 | Feature | Syntax | Notes |
 |---|---|---|
-| `Node` pseudo-component | `Canvas/Panel:Node.active` | Read a **node intrinsic** (`active`, `opacity`, `scale`, …) through the member grammar, as if `Node` were a component. copse2-only — coir addresses node fields differently. |
+| `Node` pseudo-component | `Canvas/Panel:Node.active` | coir writes `Canvas/Panel._active`; here that is `bad-selector`, with the right form in `error`. Read a **node intrinsic** (`active`, `opacity`, `scale`, …) through the member grammar, as if `Node` were a component. copse2-only — coir addresses node fields differently. |
 
 ## Interop / round-trip
 

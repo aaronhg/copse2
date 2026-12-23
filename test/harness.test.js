@@ -161,3 +161,8 @@ test('extractFacts: pure over a step list → the five fact buckets', () => {
   assert.deepEqual(f.errored, [{ ref: 'C:X.y', error: 'boom' }]);
   assert.deepEqual(f.uncertain, [{ ref: 'D', why: 'unsure' }]);
 });
+
+test('extractFacts: a selector nobody can read is an error, with the words that say so', () => {
+  const error = 'selector needs ":Comp.member"';
+  assert.deepEqual(extractFacts([{ step: { op: 'get', sel: 'A/B' }, result: { ok: false, reason: 'bad-selector', error } }]).errored, [{ ref: 'A/B', error }]);
+});

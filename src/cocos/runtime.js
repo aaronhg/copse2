@@ -33,6 +33,11 @@ const ENGINE_EVENTS = new Set([
   'layer-changed', 'mobility-changed', 'scene-changed-for-persists',
 ]);
 
+// `click` is not one: only cc.Button turns a touch into it, so without a Button no player can cause it.
+const PRESS_EVENTS = new Set(['touch-start', 'touch-end']);
+// Engine components that listen for touches on their own node: a touch there scrolls, drags, types or is swallowed. PageView is a ScrollView.
+const ENGINE_LISTENERS = ['BlockInputEvents', 'ScrollView', 'Slider', 'EditBox', 'RichText'];
+
 /**
  * The engine-coupled BASE runtime: everything except `reachable`. Pure over `cc` — no reachability
  * (that's reachable.js, attached only by the full `cocosRuntime`). Enough to drive handlers
@@ -43,6 +48,21 @@ function baseRuntime(cc) {
   const { Button } = cc;
   const CLICK = Button?.EventType?.CLICK ?? 'click';
   const typeName = (c) => c?.constructor?.name || 'Unknown';
+  /** Every listener on `n` that is not cc.Button's own: visit(type, info); returning true stops. Compared by object: names are mangled. */
+  const listeners = (n, visit) => {
+    const ep = n._eventProcessor; if (!ep) return false;
+    const btn = Button ? n.getComponent(Button) : null;
+    for (const key of ['capturingTarget', 'bubblingTarget', '_capturingTarget', '_bubblingTarget']) {
+      const inv = ep[key]; if (!inv) continue;
+      const table = inv._callbackTable || inv.callbackTable; if (!table) continue;
+      for (const type of Object.keys(table)) {
+        for (const ci of (table[type].callbackInfos || table[type]._callbackInfos) || []) {
+          if (ci && !(btn && ci.target === btn) && visit(type, ci) === true) return true;
+        }
+      }
+    }
+    return false;
+  };
 
   return {
     name: (n) => n.name,
@@ -53,7 +73,8 @@ function baseRuntime(cc) {
     // try the name as-given, then the cc-built-in class, then the stripped name (when that is a different name).
     getComponent: (n, type) => {
       const bare = stripCc(type);
-      return n.getComponent(type) || (cc[bare] && n.getComponent(cc[bare])) || (bare !== type && n.getComponent(bare)) || null;
+      return n.getComponent(type) || (cc[bare] && n.getComponent(cc[bare])) || (bare !== type && n.getComponent(bare))
+        || (!cc[bare] && bare === type && n.getComponent(`cc.${type}`)) || null;   // `cc` without the class: its registered name still works
     },
     readProp: (c, p) => c[p],
     // node intrinsics for the tree recorder: LOCAL position (3.x Vec3 / 2.x x,y) rounded to drop sub-pixel
@@ -63,6 +84,11 @@ function baseRuntime(cc) {
     callMethod: (c, m, args) => (typeof c[m] === 'function' ? c[m](...args) : undefined),
     asButton: (n) => (Button ? n.getComponent(Button) : n.getComponent('cc.Button')) || null,
     isInteractable: (b) => b.interactable !== false,
+    // A button without cc.Button: a node the GAME listens to for a press. The engine's own listeners don't count (a mask, a
+    // scroll area, a slider: pressing that would move it), nor does a node that only follows a drag.
+    touchable: (n) => listeners(n, (type, ci) => PRESS_EVENTS.has(type) && !ENGINE_LISTENERS.some((k) => {
+      const K = cc[k] || (cc.js && cc.js.getClassByName && cc.js.getClassByName(`cc.${k}`)); return !!K && ci.target instanceof K;
+    })),
     clickHandlers: (b) =>
       (b.clickEvents || []).map((h) => ({
         target: h.target?.name,
@@ -98,21 +124,11 @@ function baseRuntime(cc) {
     // real handlers (a `click`, or a non-Button `touch-*` like an input-swallowing mask).
     // Identity (target object) survives minification; names (fn/target class) often don't.
     codeHandlers: (n) => {
-      const ep = n._eventProcessor; if (!ep) return [];
-      const btn = Button ? n.getComponent(Button) : null;
       const out = [];
-      for (const key of ['capturingTarget', 'bubblingTarget', '_capturingTarget', '_bubblingTarget']) {
-        const inv = ep[key]; if (!inv) continue;
-        const table = inv._callbackTable || inv.callbackTable; if (!table) continue;
-        for (const type of Object.keys(table)) {
-          if (ENGINE_EVENTS.has(type) || type.indexOf('mouse-') === 0) continue;
-          const infos = (table[type].callbackInfos || table[type]._callbackInfos) || [];
-          for (const ci of infos) {
-            if (!ci || (btn && ci.target === btn)) continue;
-            out.push({ type, fn: (ci.callback && ci.callback.name) || undefined, target: (ci.target && ci.target.constructor && ci.target.constructor.name) || undefined });
-          }
-        }
-      }
+      listeners(n, (type, ci) => {
+        if (ENGINE_EVENTS.has(type) || type.indexOf('mouse-') === 0) return;
+        out.push({ type, fn: (ci.callback && ci.callback.name) || undefined, target: (ci.target && ci.target.constructor && ci.target.constructor.name) || undefined });
+      });
       return out;
     },
   };
@@ -281,7 +297,7 @@ function assetsPending(cc) {
  * full bridge is a superset of the probe bridge:
  *   loadMetrics()  → { cc, scene, assetsKnown, assetsPending, firstReachable } — one-call poll for a metrics driver
  *   firstClickable → name of the first ACTIVE clickable (cc.Button OR code/touch-handler node) that is
- *                    reachable at its centre under z-order (broader than interactive(), which is cc.Button only)
+ *                    reachable at its centre under z-order (broader than interactive(): any code handler counts, a mask's too)
  *   find(name,{enabled}) → ref of the first interactive control whose ref contains `name` and that is reachable
  *                    [+enabled] (the `--until` reachable condition / press finder), or null. NOT the eval builtin
  *                    find(path) — that one resolves a node by path.
@@ -308,13 +324,19 @@ function makeLoadSurface(cc, rt, root, visualManifest) {
   const find = (name, opts) => {
     const q = (name || '').toLowerCase(); const wantEnabled = !!(opts && opts.enabled);
     let hit = null; const isReachable = reachableNow();
+    const others = [];   // press listeners without a cc.Button: they count only when the name matches no Button on screen
     walkTree(root(), rt, (n, ref) => {
+      if (q && ref.toLowerCase().indexOf(q) < 0) return false;
       const btn = rt.asButton(n);
-      if (!btn || (q && ref.toLowerCase().indexOf(q) < 0)) return false;
+      if (!btn) { if (rt.touchable(n)) others.push({ n, ref }); return false; }
       const interactable = !!rt.isInteractable(btn);
       if ((wantEnabled && !interactable) || !isReachable(n)) return false;
       hit = { ref, interactable }; return true;
     });
+    const other = hit ? null : others.find((x) => isReachable(x.n));
+    // A Button that matches but is not ready (disabled, covered) means "wait", not "take its neighbour".
+    // One that is not shown does not count, as between two Buttons: some hidden panel nearly always matches a short name.
+    if (other && !walkTree(root(), rt, (n, ref) => ref.toLowerCase().indexOf(q) >= 0 && !!rt.asButton(n))) hit = { ref: other.ref, interactable: true };
     return hit;
   };
   // --- `--until` HELD conditions — moved here from mast until.js's pageEvalSource so copse2 is the SINGLE

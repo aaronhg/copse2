@@ -109,6 +109,21 @@ export const MUTANTS = [
 
   { name: 'get: a path into a member is ok without a value', ...CORE, find: "(rt.dottedMembers ? /\\[/ : /[.[]/).test(member)", replace: "false" },
 
+  // ---- buttons without cc.Button
+  { name: 'touch button: a scroll area or mask counts as one', file: 'src/cocos/runtime.js', find: 'return !!K && ci.target instanceof K;', replace: 'return false;', by: ['test/touchable.test.js'] },
+  { name: 'touch button: following a drag counts as one', file: 'src/cocos/runtime.js', find: "PRESS_EVENTS.has(type) &&", replace: '', by: ['test/touchable.test.js'] },
+  { name: 'find: the first touch node beats a cc.Button', file: 'src/cocos/runtime.js', find: 'if (rt.touchable(n)) others.push({ n, ref }); return false;', replace: 'if (rt.touchable(n) && isReachable(n)) { hit = { ref, interactable: true }; return true; } return false;', by: ['test/touchable.test.js'] },
+  { name: 'press: a made-up click on a touch node', file: 'src/core/index.js', find: '!!btn && code.some(', replace: 'code.some(', by: ['test/touchable.test.js'] },
+  { name: 'find: takes the neighbour of a Button that is not ready', file: 'src/cocos/runtime.js', find: '>= 0 && !!rt.asButton(n))', replace: '>= 0 && false)', by: ['test/touchable.test.js'] },
+  { name: 'find: a hidden Button holds up what is on screen', file: 'src/cocos/runtime.js', find: '>= 0 && !!rt.asButton(n))', replace: '>= 0 && !!rt.asButton(n), { includeInactive: true })', by: ['test/touchable.test.js'] },
+  { name: 'install by hand is overwritten', file: 'src/cocos/inject-probe.js', find: 'chosen || tryInstall()', replace: 'tryInstall()', by: ['test/touchable.test.js'] },
+  { name: 'patch: bookkeeping goes through the patch', ...TRACE, find: 'if (quietly) return orig.apply(this, args);', replace: '' },
+  { name: 'patch: an inherited setter keeps the patch', ...TRACE, find: 'const putBack = hadOwn || !Object.prototype.hasOwnProperty.call(tgt, member);', replace: 'const putBack = hadOwn;' },
+  { name: 'getComponent: no registered name', file: 'src/cocos/runtime.js', find: '(!cc[bare] && bare === type &&', replace: '(false &&', by: ['test/touchable.test.js'] },
+  { name: 'patch: one name for two objects', ...TRACE, find: 'for (let i = 2; !same(name); i++)', replace: 'for (let i = 2; false; i++)' },
+  { name: 'patch: stacks under another spelling', ...TRACE, find: 'if (p.target === tgt && p.member === member) restore(k);', replace: ';' },
+  { name: 'facts: an unreadable selector is silent', file: 'src/harness.js', find: "['threw', 'bad-selector']", replace: "['threw']", by: ['test/harness.test.js'] },
+
   // ---- copse2 must not harm what it looks at
   { name: 'probe: loads the engine itself while the page is loading', file: 'src/drivers/puppeteer.js', find: "System.get ? System.get(System.resolve('cc')) : !(cc && cc.director) && document.readyState === 'complete' ? await", replace: "true ? await", by: ['test/probe-harmless.test.js'] },
   { name: 'probe: imports before the page is complete', file: 'src/drivers/puppeteer.js', find: "document.readyState === 'complete' ? await", replace: "true ? await", by: ['test/probe-harmless.test.js'] },

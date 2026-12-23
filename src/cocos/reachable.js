@@ -44,7 +44,7 @@ export function makeReachable(cc) {
     const b = batcher2d();
     let hasCamPrio = false; try { hasCamPrio = !!sampleUT && typeof sampleUT.cameraPriority === 'number'; } catch { /* */ }
     _caps = {
-      version: cc.ENGINE_VERSION || '?',
+      version: cc.ENGINE_VERSION || cc.VERSION || '?',
       hasGetFirstRenderCamera: !!b && typeof b.getFirstRenderCamera === 'function',
       hasCameraPriority: hasCamPrio,
     };

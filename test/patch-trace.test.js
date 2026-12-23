@@ -246,3 +246,68 @@ test('patch: clearing puts the original method back, one selector or all of them
   api.patch_clear();
   assert.deepEqual([ctrl.foo === foo, ctrl.bar === bar], [true, true]);
 });
+
+test('patch([obj, method]): what is not on a node shares the timeline with what is', () => {
+  const { api, ctrl, ran } = setup(), service = { load(x) { ctrl.foo(); return x * 2; } };
+  class Cmd { execute() { return 'E'; } }
+  api.patch('Mgr:Ctrl.foo', { trace: true });
+  assert.deepEqual(api.patch([service, 'load'], { trace: true, name: 'service.load' }).ref, 'service.load');
+  assert.equal(api.patch([Cmd.prototype, 'execute'], { trace: true }).ref, 'Cmd.execute');
+  assert.equal(service.load(4), 8); assert.equal(new Cmd().execute(), 'E');
+  assert.deepEqual(api.patch_calls().calls.map((c) => [c.sel, c.i, c.d]), [['service.load', 1, 0], ['Mgr:Ctrl.foo', 2, 1], ['Cmd.execute', 3, 0]]);
+  api.patch_clear(); ran.length = 0; service.load(1); assert.equal(api.patch_calls().calls.length, 0); assert.deepEqual(ran, ['foo']);
+  assert.ok(!Object.hasOwn(ctrl, '__copse')); assert.equal(new Cmd().execute(), 'E');
+});
+
+test('patch([obj, method]): two objects of one class are both patched; a name is not handed to another object', () => {
+  const { api } = setup(); class Box { open() { return 1; } } const a = new Box(), b = new Box();
+  assert.equal(api.patch([a, 'open'], { replace: () => 10 }).ref, 'Box.open'); assert.equal(api.patch([b, 'open'], { replace: () => 20 }).ref, 'Box.open#2');
+  assert.deepEqual([a.open(), b.open()], [10, 20]);
+  api.patch([a, 'open'], { name: 'mine', replace: () => 11 });
+  assert.equal(api.patch([b, 'open'], { name: 'mine' }).reason, 'name-taken'); assert.equal(a.open(), 11);
+  api.patch_clear(); assert.deepEqual([a.open(), b.open(), Object.keys(a)], [1, 1, []]);
+  for (const bad of [[null, 'x'], [a], [a, 7], ['str', 'length']]) assert.equal(api.patch(bad, {}).reason, 'bad-selector');
+  assert.equal(api.patch([a, 'nope'], {}).reason, 'not-a-method');
+});
+
+test('patch: Math.random can be pinned, and comes back', () => {
+  const { api } = setup(), real = Math.random;
+  assert.equal(api.patch([Math, 'random'], { replace: () => 0.25 }).ref, 'Math.random'); assert.equal(Math.random(), 0.25);
+  api.patch_clear(); assert.equal(Math.random, real);
+});
+
+test('patch: the same method under two spellings is one patch, and comes off cleanly', () => {
+  const { api, ctrl } = setup(), real = ctrl.foo;
+  api.patch('Mgr:Ctrl.foo', { replace: () => 1 }); api.patch('Mgr[0]:Ctrl.foo', { replace: () => 2 });
+  assert.equal(ctrl.foo(), 2); assert.deepEqual(api.patch_clear().cleared, ['Mgr[0]:Ctrl.foo']); assert.equal(ctrl.foo, real);
+});
+
+test('patch: what copse2 itself uses can be patched and traced without looping', () => {
+  const { api } = setup(), real = { now: Date.now, push: Array.prototype.push, keys: Object.keys };
+  try {
+    api.patch([Date, 'now'], { replace: () => 1000 }); assert.equal(Date.now(), 1000);
+    api.patch([Date, 'now'], { trace: true }); assert.ok(Date.now() > 1e12);
+    api.patch([Array.prototype, 'push'], { trace: true }); const a = []; a.push(5); assert.deepEqual(a, [5]);
+    api.patch([Object, 'keys'], { trace: true }); assert.deepEqual(Object.keys({ x: 1 }), ['x']);
+    assert.ok(api.patch_calls('Date.now').calls.length >= 1);
+    api.patch_clear(); assert.deepEqual([Date.now, Array.prototype.push, Object.keys], [real.now, real.push, real.keys]);
+  } finally { Date.now = real.now; Array.prototype.push = real.push; Object.keys = real.keys; }   // eslint-disable-line no-extend-native
+});
+
+test('patch: an inherited setter is put back too, and a setter that ignores the write is refused', () => {
+  const { api } = setup(), one = () => 1; let m = one;
+  const o = Object.create({ get m() { return m; }, set m(v) { m = v; } });
+  api.patch([o, 'm'], { replace: () => 2, name: 'o.m' }); assert.equal(o.m(), 2); api.patch_clear(); assert.equal(o.m, one);
+  assert.equal(api.patch([{ get m() { return one; }, set m(v) {} }, 'm'], {}).reason, 'unwritable');
+});
+
+test('patch: refuses what it would break, and answers instead of throwing', () => {
+  const { api } = setup(); class Foo {} function Old() { this.a = 1; } const ns = { Foo, Old };
+  assert.equal(api.patch([ns, 'Foo'], { trace: true }).reason, 'not-a-method');
+  api.patch([ns, 'Old'], { trace: true }); const made = new ns.Old(); assert.ok(made instanceof Old && made.a === 1);
+  assert.equal(api.patch([ns, 'Old'], null).ok, true);
+  assert.equal(api.patch([{ get m() { throw new Error('boom'); } }, 'm'], {}).error, 'boom');
+  const x = { m() {} }, y = { m() {} }; api.patch([x, 'm'], { name: 7 }); assert.equal(api.patch([y, 'm'], { name: 7 }).reason, 'name-taken');
+  api.patch([x, 'm'], { name: 'Mgr:Ctrl.foo' }); assert.equal(api.patch('Mgr:Ctrl.foo', {}).reason, 'name-taken');
+  assert.match(api.patch('Mgr._lpos', {}).error, /"Mgr:Node\._lpos"/); assert.match(api.patch(['Math', 'random'], {}).error, /^bad selector/);
+});

@@ -9,7 +9,8 @@ complete in itself:
 | `dist/copse.inject.cocos.probe.js` | Cocos | the load surface only: `loadMetrics`, `until`, `record`, `find`, `press`, `reachable`, `probe` |
 | `dist/copse.inject.pixi.js` | PixiJS 8 | everything; must be in the page **before** the game boots |
 
-They install `window.__copse` once the engine is up (they look for about 10 s) and expose `globalThis.copse`.
+They install `window.__copse` once the engine is up (they look for about 10 s) and expose `globalThis.copse`. `window.cc` can be
+the engine's legacy object, which lacks classes: `probe().warnings` says so. `copse.install(module)` replaces it, and it stays.
 
 ```js
 await page.addInitScript(fs.readFileSync('dist/copse.inject.cocos.js', 'utf8'));   // Playwright

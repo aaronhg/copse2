@@ -11,7 +11,7 @@
 //
 // This module is the whole `__copse` surface EXCEPT the installer itself: the engine layer
 // calls makeBridge(...) and assigns the result to `target.__copse`.
-import { snapshot, resolve, press, get, call, reachable, splitMember } from './index.js';
+import { snapshot, resolve, press, get, call, reachable, parseMember } from './index.js';
 import { makeContext, installProfiles, ensureActive, card, enterTick, enterBudget } from './profile.js';
 
 /**
@@ -40,7 +40,7 @@ export function makeBridge({ rt, root, target = globalThis, engine }) {
   // whole reason to trace a chain. `t` (ms since the first patch) answers "how long apart"; `i` answers
   // "which first" — Date.now() is ms-granular and a synchronous command chain runs well inside one
   // millisecond, so t alone can't order it. Both reset on patch_clear() (clear-all) → a fresh timeline.
-  const patchEpoch = () => target.__copsePatchEpoch || (target.__copsePatchEpoch = Date.now());
+  const patchEpoch = () => target.__copsePatchEpoch || (target.__copsePatchEpoch = now());
   const patchSeq = () => (target.__copsePatchSeq = (target.__copsePatchSeq || 0) + 1);
   // Nesting depth, shared like the seq. A framework's dispatch is DEPTH-FIRST: measured on a real dispatch chain, one
   // sendNotification's observer list gets interrupted by the whole subtree each observer kicks off (observer
@@ -59,14 +59,21 @@ export function makeBridge({ rt, root, target = globalThis, engine }) {
     return o;
   };
 
-  const restore = (sel) => { const p = PATCHES.get(sel); if (!p) return false; try { if (p.hadOwn) p.target[p.member] = p.orig; else delete p.target[p.member]; } catch { /* */ } PATCHES.delete(sel); return true; };
+  // While copse2 does its own bookkeeping, a wrapped method is just the original: Date.now or Array.prototype.push can be
+  // patched, and the bookkeeping uses them too.
+  let quietly = false;
+  const quiet = (fn) => { const was = quietly; quietly = true; try { return fn(); } finally { quietly = was; } };
+  const now = () => quiet(() => Date.now());
+
+  const restore = (sel) => { const p = PATCHES.get(sel); if (!p) return false; try { if (p.putBack) p.target[p.member] = p.orig; else delete p.target[p.member]; } catch { /* */ } PATCHES.delete(sel); return true; };
   // The wrap machinery behind patch — before/after/replace hooks, trace, and restore.
   function wrapTarget(sel, tgt, member, hooks) {
-    if (typeof tgt[member] !== 'function') return { ok: false, reason: 'not-a-method', ref: sel };
+    if (typeof tgt[member] !== 'function' || /^class\b/.test(Function.prototype.toString.call(tgt[member]))) return { ok: false, reason: 'not-a-method', ref: sel };   // a class: `new` would no longer work
     let before, after, replace, label;
     try { before = compileHook(hooks.before); after = compileHook(hooks.after); replace = compileHook(hooks.replace); label = compileHook(hooks.label); }
     catch (e) { return { ok: false, reason: 'bad-hook', error: (e && e.message) || String(e) }; }
     if (PATCHES.has(sel)) restore(sel);              // re-patching the same selector replaces
+    for (const [k, p] of PATCHES) if (p.target === tgt && p.member === member) restore(k);   // … also under another spelling: stacked, they would not come off cleanly
     const hadOwn = Object.prototype.hasOwnProperty.call(tgt, member);
     const orig = tgt[member];
     const errors = [];
@@ -75,12 +82,13 @@ export function makeBridge({ rt, root, target = globalThis, engine }) {
     // coir's STATIC command flow: confirm real order + timing live.
     const trace = !!hooks.trace; const traceMax = hooks.traceMax || 200; const calls = []; const t0 = patchEpoch();
     const wrapper = function (...args) {
+      if (quietly) return orig.apply(this, args);
       // Stamp seq/depth/label on ENTRY, not at the trace push below (which happens after the original
       // returns). Three reasons, all load-bearing: a nested call returns FIRST, so exit-stamping would order
       // a caller after its own callee; depth must be read before the callee increments it; and `label` must
       // see the receiver as it was on the way IN — MacroCommand.execute ends with `this.subCommands.splice(0)`,
       // so a label reading self.subCommands at exit reports an empty list on every macro, every time.
-      let a = args; const started = Date.now(); const seq = trace ? patchSeq() : 0;
+      let a = args; const started = now(); const seq = trace ? patchSeq() : 0;
       const depth = trace ? patchDepth(1) - 1 : 0;
       if (before) { try { const r = before(a, this); if (Array.isArray(r)) a = r; } catch (e) { errors.push('before: ' + ((e && e.message) || e)); } }
       let lbl;
@@ -92,22 +100,43 @@ export function makeBridge({ rt, root, target = globalThis, engine }) {
         patchDepth(-1);   // before the push, and before the rethrow below — every escape path is past this point
         // A label REPLACES args: a labelled hook is one whose caller already said what it wants recorded, and
         // these hooks' raw args (a Notification object) truncate into noise that costs tokens per row.
-        calls.push({ i: seq, d: depth, t: started - t0, ...(lbl !== undefined ? { label: traceVal(lbl) } : { args: traceVal(a) }), ...(threw ? { threw: (threw && threw.message) || String(threw) } : { ret: traceVal(ret) }) });
-        if (calls.length > traceMax) calls.shift();
+        quiet(() => { calls.push({ i: seq, d: depth, t: started - t0, ...(lbl !== undefined ? { label: traceVal(lbl) } : { args: traceVal(a) }), ...(threw ? { threw: (threw && threw.message) || String(threw) } : { ret: traceVal(ret) }) });
+          if (calls.length > traceMax) calls.shift(); });
       }
       if (threw) throw threw;
       return ret;
     };
+    wrapper.prototype = orig.prototype;   // an old-style constructor keeps making the same kind of object
     try { tgt[member] = wrapper; } catch (e) { return { ok: false, reason: 'unwritable', error: (e && e.message) || String(e) }; }
-    PATCHES.set(sel, { target: tgt, member, hadOwn, orig, errors, calls, trace });
+    // Not own before, and not own now either: an inherited setter took it. `delete` would remove nothing, so write the original back.
+    const putBack = hadOwn || !Object.prototype.hasOwnProperty.call(tgt, member);
+    if (tgt[member] !== wrapper) { if (putBack) tgt[member] = orig; else delete tgt[member]; return { ok: false, reason: 'unwritable', ref: sel }; }
+    PATCHES.set(sel, { target: tgt, member, putBack, byObject: !!hooks.byObject, orig, errors, calls, trace });
     return { ok: true, ref: sel, method: member, hooks: ['before', 'after', 'replace', 'label'].filter((k) => hooks[k]), ...(trace ? { trace: true } : {}) };
   }
-  function patchImpl(sel, hooks = {}) {
-    let comp, member;
-    try { const p = splitMember(sel); const n = resolve(root(), rt, p.path); if (!n) return { ok: false, reason: 'not-found', ref: sel }; comp = rt.getComponent(n, p.comp); member = p.member; }
-    catch (e) { return { ok: false, reason: 'bad-selector', error: (e && e.message) || String(e) }; }
-    if (!comp) return { ok: false, reason: 'no-component', ref: sel };
-    return wrapTarget(sel, comp, member, hooks);
+  // `[obj, 'method']` instead of a selector: what is not on a node (a framework's objects, a class's prototype, Math).
+  // In-page only; hooks.name is what patch_calls and patch_clear call it.
+  function patchObject([obj, member], hooks) {
+    if (!obj || (typeof obj !== 'object' && typeof obj !== 'function') || typeof member !== 'string') return { ok: false, reason: 'bad-selector', error: "bad selector: patch takes 'path:Comp.method', or in the page [object, 'method'] with the object itself" };
+    const same = (k) => { const p = PATCHES.get(k); return !p || (p.target === obj && p.member === member); };
+    hooks = { ...hooks, byObject: true };
+    if (hooks.name) { const name = String(hooks.name); return same(name) ? wrapTarget(name, obj, member, hooks) : { ok: false, reason: 'name-taken', ref: name }; }
+    const owner = typeof obj === 'function' ? obj.name : obj[Symbol.toStringTag] || (obj.constructor && obj.constructor.name);
+    const base = `${owner || 'object'}.${member}`; let name = base;
+    for (let i = 2; !same(name); i++) name = `${base}#${i}`;   // two objects of one class: both stay patched
+    return wrapTarget(name, obj, member, hooks);
+  }
+  function patchImpl(sel, hooks) {
+    hooks = hooks || {};
+    try {
+      if (Array.isArray(sel)) return patchObject(/** @type {[any, string]} */ (sel), hooks);
+      const { path, comp: type, member, bad } = parseMember(sel); if (bad) return bad;
+      const scene = root(); if (!scene) return { ok: false, reason: 'no-scene', ref: sel };
+      const n = resolve(scene, rt, path); if (!n) return { ok: false, reason: 'not-found', ref: sel };
+      const comp = rt.getComponent(n, type); if (!comp) return { ok: false, reason: 'no-component', ref: sel };
+      const taken = PATCHES.get(sel); if (taken && taken.byObject && taken.target !== comp) return { ok: false, reason: 'name-taken', ref: sel };
+      return wrapTarget(sel, comp, member, hooks);
+    } catch (e) { return { ok: false, reason: 'threw', error: (e && e.message) || String(e) }; }   // a getter of the game's
   }
   // Read a traced patch's recorded calls (empty if the patch wasn't trace:true / doesn't exist). NO sel →
   // the MERGED timeline across every traced patch: each call tagged with its `sel`, ordered by the shared
