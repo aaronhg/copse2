@@ -26,6 +26,7 @@
  * @property {(n:any)=>any} asButton                     // the Button comp, or null
  * @property {(b:any)=>boolean} isInteractable
  * @property {(n:any)=>boolean} [touchable]             // OPTIONAL: no Button, but it has a press listener of its own (a mask that only swallows touches doesn't count)
+ * @property {(n:any)=>boolean} [touchEnabled]          // with touchable: false when a component of the game's says interactable:false
  * @property {(b:any)=>{target?:string,component?:string,handler?:string,data?:any}[]} clickHandlers
  * @property {(b:any)=>number} fireClickHandlers         // run serialized clickEvents; returns count
  * @property {(n:any,b:any)=>void} emitClick             // emit CLICK for code-registered listeners
@@ -130,7 +131,7 @@ export function snapshot(root, rt, { onlyInteractive = false, includeInactive = 
       if (components) desc.components = rt.components(node).map((c) => c.type);
       if (btn) {
         desc.button = true; desc.interactable = rt.isInteractable(btn); desc.click = rt.clickHandlers(btn).map(slimClick);
-      } else if (touch) desc.touch = true;
+      } else if (touch) { desc.touch = true; desc.interactable = !rt.touchEnabled || rt.touchEnabled(node); }
       if (btn || touch) {
         if (reach) { const r = reach(node); desc.reachable = r.reachable; if (r.reachable === false && r.blockedBy) desc.blockedBy = r.blockedBy; if (r.occludedBy) desc.occludedBy = r.occludedBy; if (r.visible === false) desc.visible = false; }
       }
@@ -181,7 +182,7 @@ export function press(root, rt, path, { force = false, reachableGate = false } =
   if (!node) return { ok: false, ref: path, reason: 'not-found' };
   const btn = rt.asButton(node);
   if (!btn && !(rt.touchable && rt.touchable(node))) return { ok: false, ref: path, reason: 'not-a-button' };
-  if (btn && !force && !rt.isInteractable(btn)) return { ok: false, ref: path, reason: 'disabled' };
+  if (!force && !(btn ? rt.isInteractable(btn) : !rt.touchEnabled || rt.touchEnabled(node))) return { ok: false, ref: path, reason: 'disabled' };
   // OPT-IN reachability gate — the same reachability signal `execute` reports as a fact, here on the bare
   // primitive (so MCP/CLI `press` can refuse driving a button a player can't reach: covered / off-screen). OFF by
   // default, because copse2's whole point is to drive the handler LOGIC regardless of reachability (`force`

@@ -84,6 +84,8 @@ function baseRuntime(cc) {
     callMethod: (c, m, args) => (typeof c[m] === 'function' ? c[m](...args) : undefined),
     asButton: (n) => (Button ? n.getComponent(Button) : n.getComponent('cc.Button')) || null,
     isInteractable: (b) => b.interactable !== false,
+    // The game's own button component usually has cc.Button's switch under the same name; false on any component means "not now".
+    touchEnabled: (n) => !(n.components || []).some((c) => { try { return c.interactable === false; } catch { return false; /* a getter of the game's: no answer is not a no */ } }),
     // A button without cc.Button: a node the GAME listens to for a press. The engine's own listeners don't count (a mask, a
     // scroll area, a slider: pressing that would move it), nor does a node that only follows a drag.
     touchable: (n) => listeners(n, (type, ci) => PRESS_EVENTS.has(type) && !ENGINE_LISTENERS.some((k) => {
@@ -333,10 +335,10 @@ function makeLoadSurface(cc, rt, root, visualManifest) {
       if ((wantEnabled && !interactable) || !isReachable(n)) return false;
       hit = { ref, interactable }; return true;
     });
-    const other = hit ? null : others.find((x) => isReachable(x.n));
+    const other = hit ? null : others.find((x) => (!wantEnabled || rt.touchEnabled(x.n)) && isReachable(x.n));
     // A Button that matches but is not ready (disabled, covered) means "wait", not "take its neighbour".
     // One that is not shown does not count, as between two Buttons: some hidden panel nearly always matches a short name.
-    if (other && !walkTree(root(), rt, (n, ref) => ref.toLowerCase().indexOf(q) >= 0 && !!rt.asButton(n))) hit = { ref: other.ref, interactable: true };
+    if (other && !walkTree(root(), rt, (n, ref) => ref.toLowerCase().indexOf(q) >= 0 && !!rt.asButton(n))) hit = { ref: other.ref, interactable: rt.touchEnabled(other.n) };
     return hit;
   };
   // --- `--until` HELD conditions — moved here from mast until.js's pageEvalSource so copse2 is the SINGLE

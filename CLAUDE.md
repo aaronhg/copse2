@@ -61,7 +61,7 @@ Format references: `docs/PROFILES.md`, `docs/SELECTORS.md`, `docs/MCP.md`, `docs
 
 ## What an answer means
 
-- `press` calls handlers, or taps a node that only has touch listeners (`touch:true` in `interactive()`; the engine's own ScrollView, Slider, EditBox… don't count) · `synthTap` is a touch inside the engine, overlays don't stop it · `input_*` is real browser input
+- `press` calls handlers, or taps a node that only has touch listeners (`touch:true` in `interactive()`; the engine's own ScrollView, Slider, EditBox… don't count; `disabled` when a component of the game's says `interactable: false`) · `synthTap` is a touch inside the engine, overlays don't stop it · `input_*` is real browser input
   and hits whatever is on top. Use `input_*` when the question is whether a player can do it. On Pixi `press` is
   a real pointer event too, and refuses a covered button.
 - `reachable` is computed from geometry: `false` and `'unsure'` mean look, not proof. It answers for touches, so a button

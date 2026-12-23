@@ -119,6 +119,7 @@ export const MUTANTS = [
   { name: 'install by hand is overwritten', file: 'src/cocos/inject-probe.js', find: 'chosen || tryInstall()', replace: 'tryInstall()', by: ['test/touchable.test.js'] },
   { name: 'patch: bookkeeping goes through the patch', ...TRACE, find: 'if (quietly) return orig.apply(this, args);', replace: '' },
   { name: 'patch: an inherited setter keeps the patch', ...TRACE, find: 'const putBack = hadOwn || !Object.prototype.hasOwnProperty.call(tgt, member);', replace: 'const putBack = hadOwn;' },
+  { name: 'touch button: the switch of the game is ignored', file: 'src/cocos/runtime.js', find: 'return c.interactable === false;', replace: 'return false;', by: ['test/touchable.test.js'] },
   { name: 'getComponent: no registered name', file: 'src/cocos/runtime.js', find: '(!cc[bare] && bare === type &&', replace: '(false &&', by: ['test/touchable.test.js'] },
   { name: 'patch: one name for two objects', ...TRACE, find: 'for (let i = 2; !same(name); i++)', replace: 'for (let i = 2; false; i++)' },
   { name: 'patch: stacks under another spelling', ...TRACE, find: 'if (p.target === tgt && p.member === member) restore(k);', replace: ';' },

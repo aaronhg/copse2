@@ -35,6 +35,17 @@ test('touch-only button: listed, pressed, and says it is one', () => {
   g.on(shop, 'touch-start'); assert.deepEqual(g.api.press('Canvas/Shop').drove, ['touch']); assert.deepEqual(g.got, ['Shop touch-start']);
 });
 
+test('touch-only button the game has switched off: reported, refused, and not found as enabled', () => {
+  const g = game(), own = { interactable: false }; g.on(g.add('Play', [own]), 'touch-end');
+  assert.equal(g.api.interactive()[0].interactable, false);
+  assert.equal(g.api.press('Canvas/Play').reason, 'disabled'); assert.deepEqual(g.got, []);
+  assert.deepEqual(g.api.find('play'), { ref: 'Canvas/Play', interactable: false }); assert.equal(g.api.find('play', { enabled: true }), null);
+  assert.equal(g.api.press('Canvas/Play', { force: true }).ok, true); assert.deepEqual(g.got, ['Play touch-end']);
+  own.interactable = true; assert.equal(g.api.interactive()[0].interactable, true); assert.equal(g.api.find('play', { enabled: true }).interactable, true);
+  assert.equal(g.api.press('Canvas/Play').ok, true);
+  Object.defineProperty(own, 'interactable', { get() { throw new Error('boom'); } }); assert.equal(g.api.press('Canvas/Play').ok, true);
+});
+
 test('not a button: a mask that only swallows touches, a node that only follows a drag, a node nobody listens to', () => {
   const g = game();
   const swallow = new g.cc.BlockInputEvents(), mask = g.add('Mask', [swallow]);
