@@ -32,7 +32,7 @@ For a state that lives a few hundred milliseconds: arm the sampler, trigger the 
 sample('dim', () => tiles().map((t) => t.color), { every: 50, for: 8000, changesOnly: true, startOn: [boardView, 'setDim'] })
 // eval 2 — trigger the action (whatever the profile offers)
 // eval 3 — read
-sampled('dim')     // → { state, reason?, rows: [{ i, t, v }, …], next, dropped, errors? }
+sampled('dim')     // → { state, reason?, rows: [{ i, t, v }, …], next, errors? }
 unsample('dim')
 ```
 

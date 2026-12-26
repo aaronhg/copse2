@@ -24,8 +24,9 @@ const CHECKS = [
 const NOT_COVERED = 'anything that needs a real Chrome or a real game. Say which rows of docs/QUALITY.md "By hand" you did, and what you saw.';
 
 // A stuck check is killed with everything it started. `timeout` does it: it still works when this script is killed first.
-const LIMIT = ['timeout', 'gtimeout'].find((c) => spawnSync(c, ['--version'], { stdio: 'ignore' }).status === 0);
-if (!LIMIT) { console.error('check: needs `timeout` (macOS: brew install coreutils)'); process.exit(1); }
+// Only the GNU one: the uutils `timeout` that Ubuntu has since 25.10 kills with KILL just the top process, and the rest hangs on.
+const LIMIT = ['gnutimeout', 'timeout', 'gtimeout'].find((c) => /GNU/.test(spawnSync(c, ['--version'], { encoding: 'utf8' }).stdout || ''));
+if (!LIMIT) { console.error('check: needs GNU `timeout` (macOS: brew install coreutils, Ubuntu: apt install gnu-coreutils)'); process.exit(1); }
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const fast = process.argv.includes('--fast');
 const git = (...a) => { try { return execFileSync('git', a, { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { return ''; /* not a git repo, or no commit yet */ } };

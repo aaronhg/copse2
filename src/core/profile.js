@@ -59,7 +59,7 @@ export const BUILTIN_DOCS = [
   { name: 'hook', sig: 'hook(obj, method, fn)', doc: 'wrap obj[method]: fn(orig, args) runs with the same `this` (call orig.apply(this, args) yourself); returns unhook(). Wrap the function that DISPATCHES, not only the convenience method that calls it: an async path may skip the latter' },
   { name: 'unhookAll', sig: 'unhookAll()', doc: 'restore every hook() still in place' },
   { name: 'sample', sig: "sample(name, what, { every=50, for=10000, limit=2000, changesOnly, startOn })", doc: "record a time series IN-PAGE without blocking: `what` (fn or expression string) is read every `every` ms, copied at sample time, throws kept as error rows. startOn: [obj,'method'] starts on the game's first call to it, or a condition. changesOnly keeps value changes. Auto-stops at `for` ms / `limit` rows" },
-  { name: 'sampled', sig: 'sampled(name?, { since, consume })', doc: 'read a sampler → { state, reason?, rows:[{i,t,v}|{i,t,error}|{i,t,changed,removed,base?}], next, dropped, errors? }; consume:true returns only what is new and frees it; no name → a summary of all' },
+  { name: 'sampled', sig: 'sampled(name?, { since, consume })', doc: 'read a sampler → { state, reason?, rows:[{i,t,v}|{i,t,error}], next, errors? }; consume:true returns only what is new and frees it; no name → a summary of all' },
   { name: 'unsample', sig: 'unsample(name?)', doc: 'stop and forget a sampler (no name → all); restores a startOn hook. Read with sampled() first' },
   { name: 'help', sig: 'help()', doc: 'this card: the profile in effect, its helpers (live-checked) and these builtins' },
 ];

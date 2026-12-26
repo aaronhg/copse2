@@ -75,9 +75,9 @@ function baseRuntime(cc) {
     },
     readProp: (c, p) => c[p],
     // node intrinsics for the tree recorder: LOCAL position rounded to drop sub-pixel
-    // jitter, and opacity (UIOpacity component). null when unavailable.
+    // jitter, and opacity (UIOpacity; the node itself on Creator 2.x). null when unavailable.
     position: (n) => { try { const p = n.position; return p ? [Math.round(p.x), Math.round(p.y)] : null; } catch { return null; } },
-    opacity: (n) => { try { const o = cc.UIOpacity ? n.getComponent(cc.UIOpacity) : null; return o ? o.opacity : null; } catch { return null; } },
+    opacity: (n) => { try { const o = cc.UIOpacity ? n.getComponent(cc.UIOpacity) : null; return o ? o.opacity : (typeof n.opacity === 'number' ? n.opacity : null); } catch { return null; } },
     callMethod: (c, m, args) => (typeof c[m] === 'function' ? c[m](...args) : undefined),
     asButton: (n) => (Button ? n.getComponent(Button) : n.getComponent('cc.Button')) || null,
     isInteractable: (b) => b.interactable !== false,

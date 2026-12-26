@@ -19,8 +19,9 @@ const MUTANTS = LIST.map((m) => ({ ...m, by: m.by || ALL }));   // no `by`: its 
 
 const SECONDS = '25';   // some mutants make a check wait for ever. That counts as caught, so keep it far above a normal run
 // A stuck check is killed with everything it started. `timeout` does it: it still works when this script is killed first.
-const LIMIT = ['timeout', 'gtimeout'].find((c) => spawnSync(c, ['--version'], { stdio: 'ignore' }).status === 0);
-if (!LIMIT) { console.error('mutants: needs `timeout` (macOS: brew install coreutils)'); process.exit(1); }
+// Only the GNU one: the uutils `timeout` that Ubuntu has since 25.10 kills with KILL just the top process, and the rest hangs on.
+const LIMIT = ['gnutimeout', 'timeout', 'gtimeout'].find((c) => /GNU/.test(spawnSync(c, ['--version'], { encoding: 'utf8' }).stdout || ''));
+if (!LIMIT) { console.error('mutants: needs GNU `timeout` (macOS: brew install coreutils, Ubuntu: apt install gnu-coreutils)'); process.exit(1); }
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const only = process.argv.slice(2).find((a) => !a.startsWith('--'));
 const todo = MUTANTS.filter((m) => !only || m.name.includes(only));
