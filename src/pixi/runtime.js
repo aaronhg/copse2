@@ -185,20 +185,19 @@ export function install(app, target = globalThis, { version } = {}) {
   // `anchors()` is the Pixi lane's real entry point (ENGINES.md §3): positional refs like
   // `Container[0]/Container[3]/Container[3]` are unreadable, so what an agent actually wants is
   // "which game classes are mounted, what can I call on them, and what do they call their children".
-  api.anchors = (opts = {}) => {
+  api.anchors = () => {
     const stage = root();
     const surface = makePixiSurface(stage);
-    return findAnchors(stage, (n) => refOf(n, stage, pixiName, true), { ...opts, surface })
+    return findAnchors(stage, (n) => refOf(n, stage, pixiName, true), surface)
       .map(({ node: n, ref, depth, tier, lifecycle, score, methods }) => {
         // namedRefs walks two hops, which on a real screen is 50+ paths — too much to dump for every
         // anchor. Cap it, but ALWAYS report the total: a silent truncation would read as "that's all
         // there is", which is the one thing a discovery tool must never imply.
         const all = namedRefs(n, surface);
-        const cap = opts.namedCap ?? 25;
         return {
           ref, depth, tier, ...(lifecycle ? { lifecycle } : {}), score,
           type: pixiType(n), label: gameLabel(n), methods,
-          named: all.slice(0, cap), namedTotal: all.length,
+          named: all.slice(0, 25), namedTotal: all.length,
         };
       });
   };

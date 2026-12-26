@@ -12,7 +12,7 @@
 // tier), `batcher2D.getFirstRenderCamera` + `UITransform.cameraPriority` (reachable's render/z-order
 // tiers), and the EventTouch/Touch classes (emitTouch). Field names verified against real 3.8.6 source
 // (reference/cocos/3.8.6): NodeEventProcessor.{capturingTarget,bubblingTarget,shouldHandleEventTouch},
-// CallbacksInvoker._callbackTable → CallbackList.callbackInfos — the primaries in copse2's `||` ladders.
+// CallbacksInvoker._callbackTable → CallbackList.callbackInfos.
 
 import { describeProfile } from '../core/profile.js';
 
@@ -52,7 +52,6 @@ export function probe(cc, win = (typeof globalThis !== 'undefined' ? globalThis 
     classes[k] = present(cc[k]);
   }
   classes['Event.EventTouch'] = !!(cc.Event && cc.Event.EventTouch);
-  classes['internal.EventTouch'] = !!(cc.internal && cc.internal.EventTouch);
 
   // (2) reachability render tier — batcher2D + getFirstRenderCamera (3.6+), else the camOf heuristic.
   const rroot = cc.director && cc.director.root;
@@ -68,8 +67,7 @@ export function probe(cc, win = (typeof globalThis !== 'undefined' ? globalThis 
 
   // (3) event internals — resolved against the LIVE tree. `shouldHandleEventTouch` is a field on any
   // node's _eventProcessor; the callback-table KEY NAMES only materialise once a node has registered a
-  // listener, so we find the first such node and read the ACTUAL names this version uses (which arm of
-  // copse2's `inv._callbackTable || inv.callbackTable` / `.callbackInfos || ._callbackInfos` won).
+  // listener, so we find the first such node and report the names found there.
   const events = { eventProcessor: false };
   if (scene) {
     walkUntil(scene, (n) => {
@@ -82,15 +80,14 @@ export function probe(cc, win = (typeof globalThis !== 'undefined' ? globalThis 
     });
     walkUntil(scene, (n) => {
       const ep = n._eventProcessor; if (!ep) return false;
-      for (const ck of ['capturingTarget', 'bubblingTarget', '_capturingTarget', '_bubblingTarget']) {
+      for (const ck of ['capturingTarget', 'bubblingTarget']) {
         const inv = ep[ck]; if (!inv) continue;
-        const tk = inv._callbackTable ? '_callbackTable' : inv.callbackTable ? 'callbackTable' : null;
-        const table = tk && inv[tk];
+        const table = inv._callbackTable;
         if (table && Object.keys(table).length) {
           const cell = table[Object.keys(table)[0]];
           events.capturingKey = ck;
-          events.tableKey = tk;
-          events.infosKey = cell && cell.callbackInfos ? 'callbackInfos' : cell && cell._callbackInfos ? '_callbackInfos' : 'unknown';
+          events.tableKey = '_callbackTable';
+          events.infosKey = cell && cell.callbackInfos ? 'callbackInfos' : 'unknown';
           return true;
         }
       }
@@ -111,7 +108,7 @@ export function probe(cc, win = (typeof globalThis !== 'undefined' ? globalThis 
 
   // (4) EventTouch/Touch — the shapes emitTouch constructs: which name resolves + is Touch a ctor.
   const touch = {
-    EventTouch: cc.EventTouch ? 'cc.EventTouch' : (cc.Event && cc.Event.EventTouch) ? 'cc.Event.EventTouch' : (cc.internal && cc.internal.EventTouch) ? 'cc.internal.EventTouch' : 'absent',
+    EventTouch: cc.EventTouch ? 'cc.EventTouch' : (cc.Event && cc.Event.EventTouch) ? 'cc.Event.EventTouch' : 'absent',
     Touch: cc.Touch ? 'present' : 'absent',
     NodeEventType: !!(cc.Node && cc.Node.EventType), // TOUCH_START/END constants emitTouch reads
   };

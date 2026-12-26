@@ -11,7 +11,7 @@ test('no-chrome: this process and the node processes it starts can neither launc
   await assert.rejects(async () => { await fetch('http://127.0.0.1:59999/json/version'); }, refused);
   assert.throws(() => execSync('true'), refused);
   const p = spawn(process.execPath, ['-e', "import('node:child_process').then((c) => { try { c.spawn('/nonexistent/chrome'); } catch (e) { console.log(e.code); } })"]);
-  let out = ''; p.stdout.on('data', (d) => { out += d; }); await new Promise((res) => p.on('exit', res));
+  let out = ''; p.stdout.on('data', (d) => { out += d; }); await new Promise((res) => p.on('close', res));
   assert.equal(out.trim(), 'ERR_NO_CHROME');
 });
 

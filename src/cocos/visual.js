@@ -17,7 +17,7 @@ import { refOf } from '../core/refpath.js';
 import { camOf, collectCameras, visibleOf } from './geom.js';   // shared with reachable.js — identical answers, one definition
 
 // Descendant component types whose pixels change frame-to-frame — masked out of the anchor so animation/
-// particle/text jitter never trips a signature compare. Overridable via makeVisualManifest opts.dynamicTypes.
+// particle/text jitter never trips a signature compare.
 export const DEFAULT_DYNAMIC = ['cc.ParticleSystem2D', 'cc.ParticleSystem', 'cc.Label', 'cc.RichText', 'sp.Skeleton'];
 
 
@@ -60,11 +60,9 @@ export function screenRectOf(cc, node, cams) {
  * rects of dynamic descendants to exclude, `via:'geometric'`. `rect:null` (with `reason:'no-rect'`) when
  * the node isn't projectable — the driver then degrades LOUD, never signing a bogus region.
  * @param {any} cc
- * @param {{dynamicTypes?:string[]}} [opts]
  * @returns {(node:any)=>{ref:string|null, rect:{x:number,y:number,w:number,h:number}|null, maskRects:Array<{x:number,y:number,w:number,h:number}>, visible:boolean, via:string, reason?:string}}
  */
-export function makeVisualManifest(cc, opts = {}) {
-  const dynamic = opts.dynamicTypes || DEFAULT_DYNAMIC;
+export function makeVisualManifest(cc) {
   return (node) => {
     const root = cc.director.getScene();
     const cams = collectCameras(cc, root); // collect ONCE per manifest, reuse for the anchor + every dynamic descendant
@@ -75,7 +73,7 @@ export function makeVisualManifest(cc, opts = {}) {
     const maskRects = [];
     (function walk(x) {
       if (x !== node && x.activeInHierarchy !== false) {
-        for (const t of dynamic) {
+        for (const t of DEFAULT_DYNAMIC) {
           if (x.getComponent && x.getComponent(t)) { const r = screenRectOf(cc, x, cams); if (r) maskRects.push(r); break; }
         }
       }

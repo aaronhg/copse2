@@ -123,3 +123,9 @@ test('contract: what consumers bind to changes only together with checks/surface
   if (now.contractVersion === was.contractVersion) assert.deepEqual(gone, [], 'a consumer still uses these by name. Bring them back, or bump CONTRACT_VERSION (src/capabilities.js) and tell arbor and mast');
   assert.deepEqual(now, was, 'the surface changed on purpose? record it: node checks/surface.mjs');
 });
+
+test('no runtime dependency, and every error code an agent can get is in docs/MCP.md', () => {
+  const pkg = JSON.parse(read('package.json')); assert.deepEqual(Object.keys({ ...pkg.dependencies, ...pkg.optionalDependencies }), []);
+  const doc = read('docs/MCP.md'), codes = [...read('src/drivers/puppeteer.js').matchAll(/code: '([\w-]+)'/g)].map((m) => m[1]);
+  assert.ok(codes.length > 10); assert.deepEqual([...new Set(codes)].filter((c) => !doc.includes(`\`${c}\``)), []);
+});

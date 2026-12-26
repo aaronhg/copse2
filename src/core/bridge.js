@@ -182,7 +182,6 @@ export function makeBridge({ rt, root, target = globalThis, engine }) {
     // `reachable`; the driver screenshots + downsamples + compares (src/sensors/pixel.js). Engine-supplied.
     visualManifest: (sel) => engine.visualManifest(sel),
     probe: () => engine.probe(),                          // engine-coupling self-diagnostic
-    logs: (since = 0) => (target.__copseLogs || []).filter((l) => l.t > since), // console + uncaught errors
     patch: (sel, hooks) => patchImpl(sel, hooks),         // wrap a live method to verify a fix pre-rebuild
     patch_clear: (sel) => patchClearImpl(sel),            // restore patched method(s)
     patch_calls: (sel) => patchCallsImpl(sel),            // a trace:true patch's recorded calls (order/timing); no sel → merged across all traced patches

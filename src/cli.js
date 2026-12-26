@@ -48,6 +48,24 @@ const connectOpts = {
   engine: flag('--engine'),                                 // 'cocos' (default) | 'pixi' | 'none' (a plain web page) — see docs/ENGINES.md
 };
 
+// A signal must not leave a Chrome, or a tab in the user's own Chrome, also while still connecting. (`mcp` and `hold` do it their way.)
+let undo = async () => {};
+if (cmd !== 'mcp' && cmd !== 'hold') for (const [sig, n] of /** @type {const} */ ([['SIGINT', 2], ['SIGTERM', 15], ['SIGHUP', 1]])) process.once(sig, async () => {
+  setTimeout(() => process.exit(128 + n), 3000);   // a Chrome that does not answer must not hold the exit
+  try { await undo(); } catch { /* going away */ }
+  process.exit(128 + n);
+});
+/** connect, then --reload and --viewport. Whatever fails on the way, the browser is given back. */
+async function openGame(target, opts) {
+  const { connect } = await import('./drivers/puppeteer.js');   // lazy: puppeteer-core only when actually driving
+  const cp = await connect(target, { ...opts, onOpen: (giveBack) => { undo = giveBack; } });
+  try {
+    if (has('--reload')) await cp.reload();   // attach mode: lets --preboot (registered at connect) take effect
+    if (VIEWPORT) await cp.viewport(VIEWPORT);
+  } catch (e) { await cp.close().catch(() => {}); throw e; }
+  return cp;
+}
+
 const USAGE = `copse2 — drive & assert a running Cocos/Pixi game
 
   copse2 eval <url> <expr> [--frame top] [--timeout 90s]   connect → enter → evaluate <expr> in the game frame (or the outer
@@ -75,14 +93,14 @@ const USAGE = `copse2 — drive & assert a running Cocos/Pixi game
                               (omit url to let the client's 'connect' tool choose — see docs/MCP.md)
 
   common:  --version|-V   print the copse2 version
-           -o|--output <folder>   append the run log to <folder>/<cmd>.log
+           -o|--output <folder>   (scan) append its output to <folder>/scan.log
            --headed|--show   a visible browser window (default headless); --fps N raise the fps cap to watch
            --chrome <path>   the Chrome binary to launch
            --browser-url <url>   attach to your own Chrome (run it with --remote-debugging-port) and drive that
            --attach [--match <substr>]   drive an ALREADY-OPEN tab in that Chrome without navigating
                          (for your game behind a login/staging gate you opened yourself) — needs --browser-url;
                          omit --match (and <url>) to drive the ACTIVE tab (the one you're looking at)
-           --engine <cocos|pixi|none>    engine layer (default cocos). pixi = PixiJS 8; injected
+           --engine <cocos|pixi|auto|none>    engine layer (default cocos). pixi = PixiJS 8; injected
                                          pre-boot, so it must be set at connect time. See docs/ENGINES.md
                                          none = a plain web page: no inject, eval runs in the top page
            --profile <file>[,<file>]     extra profile file(s), tried before the auto-loaded copse.profiles.mjs
@@ -108,15 +126,12 @@ if (cmd === 'mcp') {
   let sink = null;
   if (outDir) { mkdirSync(outDir, { recursive: true }); sink = createWriteStream(join(outDir, `${cmd}.log`), { flags: 'a' }); }
   const out = (s = '') => { process.stdout.write(s + '\n'); if (sink) sink.write(s + '\n'); };
-  const { connect } = await import('./drivers/puppeteer.js'); // lazy: only load puppeteer-core when actually driving
   out('\n' + '='.repeat(72));
   out(`# copse2 ${cmd} @ ${new Date().toISOString()}`);
   out(`# ${connectOpts.attach ? 'attach' : 'url'}: ${target || '(active tab)'}`);
 
   if (cmd === 'scan') {
-    const cp = await connect(target, { ...connectOpts, enter: connectOpts.enter ?? false });   // read-only: don't run the enter recipe unless asked
-    if (has('--reload')) await cp.reload();   // attach mode: let --preboot (registered at connect) take effect
-    if (VIEWPORT) await cp.viewport(VIEWPORT);
+    const cp = await openGame(target, { ...connectOpts, enter: connectOpts.enter ?? false });   // read-only: don't run the enter recipe unless asked
     try {
       const snap = await cp.snapshot();
       const inter = await cp.interactive();
@@ -136,10 +151,7 @@ if (cmd === 'mcp') {
   const positionals = rest.filter((a, i) => !/^-/.test(a) && !VAL_FLAGS.has(rest[i - 1]) && a !== url);
   const expr = positionals.join(' ');
   if (cmd === 'eval' && !expr) { console.error(`eval: an expression is required, e.g. copse2 eval ${target || '<url>'} "help()"\n\n${USAGE}`); process.exit(1); }
-  const { connect } = await import('./drivers/puppeteer.js');
-  const cp = await connect(target, connectOpts);
-  if (has('--reload')) await cp.reload();   // attach mode: let --preboot (registered at connect) take effect
-  if (VIEWPORT) await cp.viewport(VIEWPORT);
+  const cp = await openGame(target, connectOpts);
   try {
     if (cmd === 'help') {
       console.log(J({ interface: await cp.help(), enter: cp.lastEnter, wake: cp.lastWake }));
@@ -175,14 +187,11 @@ if (cmd === 'mcp') {
   if (cmd === 'input' && sub !== 'key' && !tgt.at && !tgt.css && !tgt.node) { console.error(`input ${sub}: needs a target: --at X,Y | --css SEL [--frame top] | --node PATH`); process.exit(1); }
   if (cmd === 'screenshot' && !(flag('-o') || flag('--output'))) { console.error('screenshot: -o <file.png> is required'); process.exit(1); }
   if (cmd === 'hold' && !VIEWPORT) { console.error('hold: nothing to hold — give --viewport WxH (it lasts until Ctrl-C)'); process.exit(1); }
-  const { connect } = await import('./drivers/puppeteer.js');
-  const cp = await connect(target, connectOpts);
-  if (has('--reload')) await cp.reload();
-  if (VIEWPORT) await cp.viewport(VIEWPORT);
+  const cp = await openGame(target, connectOpts);
   try {
     if (cmd === 'hold') {
       console.log(J({ holding: VIEWPORT, note: 'viewport is emulated until Ctrl-C' }));
-      await new Promise((res) => { process.once('SIGINT', res); process.once('SIGTERM', res); });
+      await new Promise((res) => { for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(sig, res); });
       try { await cp.viewport({ reset: true }); } catch { /* */ }
       console.log('released');
     } else {
@@ -205,12 +214,9 @@ if (cmd === 'mcp') {
   // doctor auto-detects the engine unless told: you run it precisely when you DON'T know what's
   // wrong, so demanding --engine first would defeat the point. Pays a pre-injected Pixi bundle for
   // the privilege — irrelevant for a one-shot diagnostic (see connect's `auto`).
-  // Only force auto when the caller hasn't pinned a bundle — bundlePath and auto are mutually
-  // exclusive (connect refuses the pair), and doctor must not manufacture that conflict itself.
   // enter:false — a diagnostic must not act on the game (no ClickToPlay tap) or wait out an enter recipe first
-  const doctorOpts = { ...connectOpts, enter: false, engine: connectOpts.engine || (connectOpts.bundlePath ? 'cocos' : 'auto') };
-  const { connect } = await import('./drivers/puppeteer.js');
-  const cp = await connect(target, doctorOpts);
+  const doctorOpts = { ...connectOpts, enter: false, engine: connectOpts.engine || 'auto' };
+  const cp = await openGame(target, doctorOpts);
   const val = (r) => (r && typeof r === 'object' && 'value' in r) ? r.value : r;
   try {
     const webgl = val(await cp.eval("(()=>{try{const c=document.createElement('canvas');const g=c.getContext('webgl2')||c.getContext('webgl');const e=g&&g.getExtension('WEBGL_debug_renderer_info');return g?((g instanceof WebGL2RenderingContext?'webgl2 ':'webgl1 ')+(e?g.getParameter(e.UNMASKED_RENDERER_WEBGL):'ctx-ok')):'NULL-CONTEXT'}catch(e){return 'ERR:'+e.message}})()").catch(() => 'eval-failed'));
@@ -259,15 +265,12 @@ if (cmd === 'mcp') {
     let raw = src, name = 'inline'; try { raw = readFileSync(src, 'utf8'); name = src.replace(/.*[/\\]/, '').replace(/\.json$/, ''); } catch { /* inline JSON */ }
     scripts.push({ name, script: parse1(raw, src) });
   }
-  const { runScript, runScripts } = await import('./script.js');
-  const { connect } = await import('./drivers/puppeteer.js');
-  const cp = await connect(target, connectOpts);
-  if (has('--reload')) await cp.reload();   // attach mode: let --preboot (registered at connect) take effect
-  if (VIEWPORT) await cp.viewport(VIEWPORT);
+  const { runScripts } = await import('./script.js');
+  const cp = await openGame(target, connectOpts);
   try {
     if (!isDir && !junitPath) {
       // single script, no report → unchanged: print the one result object, exit 0/1.
-      const r = await runScript(cp, scripts[0].script);
+      const r = (await runScripts(cp, scripts)).suites[0].result;
       console.log(J(r));
       process.exitCode = r.pass ? 0 : 1;
     } else {
@@ -278,7 +281,7 @@ if (cmd === 'mcp') {
         mkdirSync(dirname(junitPath) || '.', { recursive: true });
         writeFileSync(junitPath, toJUnit(agg.suites));
       }
-      for (const s of agg.suites) console.log(`${s.result.pass ? 'pass' : 'FAIL'}  ${s.name}  (${(s.result.steps || []).length} steps${s.result.pass ? '' : `, failed at ${s.result.failedAt}`})`);
+      for (const s of agg.suites) console.log(`${s.result.pass ? 'pass' : 'FAIL'}  ${s.name}  (${(s.result.steps || []).length} steps${s.result.pass ? '' : `${s.result.error ? `, ${s.result.error}` : `, failed at ${s.result.failedAt}`}`})`);
       console.log(`\n${agg.total - agg.failed}/${agg.total} scripts passed${junitPath ? `  ·  ${junitPath}` : ''}`);
       process.exitCode = agg.pass ? 0 : 1;
     }

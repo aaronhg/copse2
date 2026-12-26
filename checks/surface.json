@@ -1,5 +1,5 @@
 {
- "contractVersion": 2,
+ "contractVersion": 3,
  "exports": [
   ".",
   "./driver-puppeteer",
@@ -25,7 +25,6 @@
   "enterTick",
   "execute",
   "extractFacts",
-  "foldKeyed",
   "get",
   "install",
   "installProfiles",
@@ -64,7 +63,6 @@
   "engine",
   "engineDetected",
   "engineReady",
-  "engineResolved",
   "enter",
   "eval",
   "frame",
@@ -93,7 +91,6 @@
   "screenshot",
   "snapshot",
   "stalled",
-  "tabs",
   "viewport",
   "visualCheck",
   "wake"

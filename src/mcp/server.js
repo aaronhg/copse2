@@ -18,7 +18,7 @@ const log = (s) => process.stderr.write(`[copse2-mcp] ${s}\n`);
  * Build the JSON-RPC message handler over a session `state` ({ cp, connectOpts }).
  * Pure transport logic (no stdio) so it's unit-testable: returns `{ result }` / `{ error }`
  * to wrap in the JSON-RPC envelope, or `null` for notifications (no reply). Exported for tests.
- * @param {{cp:any, connectOpts?:any}} state
+ * @param {{cp:any, connectOpts?:any, opening?:Promise<any>|null}} state
  */
 export function createDispatcher(state) {
   const toolResult = (text, isError) => ({ result: { content: [{ type: 'text', text }], ...(isError ? { isError: true } : {}) } });
@@ -41,7 +41,7 @@ export function createDispatcher(state) {
         return { result: { tools: sorted.map((t) => ({ name: t.name, description: familyTag(t.name) + t.description, inputSchema: t.inputSchema })) } };
       }
       case 'tools/call': {
-        const { name, arguments: args = {} } = msg.params || {};
+        const { name } = msg.params || {}, args = (msg.params && msg.params.arguments) || {};
         const tool = TOOLS_BY_NAME.get(name);
         if (!tool) return { error: { code: -32602, message: `unknown tool: ${name}` } };
         // An argument the tool doesn't have used to be dropped in silence: eval({expression}) evaluated `undefined`,
@@ -49,6 +49,10 @@ export function createDispatcher(state) {
         const takes = Object.keys(tool.inputSchema.properties);
         const extra = Object.keys(args).filter((k) => !takes.includes(k));
         if (extra.length) return toolResult(`✗ [bad-arg] ${name} has no argument ${extra.map((k) => `\`${k}\``).join(', ')} — it takes: ${takes.join(', ') || 'nothing'}`, true);
+        const missing = (tool.inputSchema.required || []).filter((k) => args[k] == null || args[k] === '');
+        if (missing.length) return toolResult(`✗ [bad-arg] ${name} needs ${missing.map((k) => `\`${k}\``).join(', ')}`, true);
+        // `copse2 mcp <url>` is still opening its game: a connect now would open a second browser and lose one of them
+        if (state.opening && name !== 'list_tabs') await state.opening;
         /** @type {{data?:any,error?:string,image?:any,recoverable?:boolean,code?:string}} */
         let res;
         try { res = await tool.run(state, args); }
@@ -79,7 +83,9 @@ export async function startMcpServer({ url, connectOpts } = {}) {
   // readiness logs, a chatty page) off it so it can't corrupt the JSON-RPC stream.
   console.log = console.info = console.debug = (...a) => process.stderr.write(`${a.join(' ')}\n`);
 
-  const state = { cp: null, connectOpts: connectOpts || {} };
+  let undo = async () => {};   // gives back what the last connect opened, also one still under way
+  /** @type {{cp:any, connectOpts:any, opening:Promise<any>|null, openError?:string}} */
+  const state = { cp: null, connectOpts: { ...connectOpts, onOpen: (giveBack) => { undo = giveBack; } }, opening: null };
   const handle = createDispatcher(state);
 
   const send = (msg) => process.stdout.write(`${JSON.stringify(msg)}\n`);
@@ -95,10 +101,17 @@ export async function startMcpServer({ url, connectOpts } = {}) {
       .then((out) => { if (out) send({ jsonrpc: '2.0', id: msg.id, ...out }); })
       .catch((e) => { log(`handler error: ${e && e.stack ? e.stack : e}`); });
   });
+  const giveBack = async () => { try { await state.opening; if (state.cp) await state.cp.close(); } catch { /* ignore */ } };
+  // Some clients end a server with a signal: close what we opened, in the user's own Chrome that is a tab.
+  for (const sig of /** @type {const} */ (['SIGINT', 'SIGTERM', 'SIGHUP'])) process.once(sig, async () => {
+    setTimeout(() => process.exit(0), 3000);   // a Chrome that does not answer must not hold the exit
+    try { await undo(); } catch { /* going away */ }
+    process.exit(0);
+  });
   // On stdin EOF: drain the queue, close the browser, then exit once stdout has flushed.
   rl.on('close', () => {
     chain.finally(async () => {
-      try { if (state.cp) await state.cp.close(); } catch { /* ignore */ }
+      await giveBack();
       process.stdout.write('', () => process.exit(0));
     });
   });
@@ -107,11 +120,11 @@ export async function startMcpServer({ url, connectOpts } = {}) {
   // `copse2 mcp <url>` convenience: pre-open in the BACKGROUND. Never block here — the
   // `initialize` handshake must respond immediately (launching/attaching a browser can take
   // tens of seconds; blocking it makes the client report "Failed to connect", like coir never
-  // does because its startup only scans local files). Tools called before it finishes just
-  // see "no open game" until state.cp is set.
+  // does because its startup only scans local files). A tool called before it finishes waits for it.
   if (url) {
-    /** @type {any} */ (TOOLS_BY_NAME.get('connect')).run(state, { url })
+    state.opening = /** @type {any} */ (TOOLS_BY_NAME.get('connect')).run(state, { url })
       .then(() => log(`pre-opened ${url}`))
-      .catch((e) => log(`pre-open failed: ${e instanceof Error ? e.message : e}`));
+      .catch((e) => { state.openError = e instanceof Error ? e.message : String(e); log(`pre-open failed: ${state.openError}`); })
+      .finally(() => { state.opening = null; });
   }
 }

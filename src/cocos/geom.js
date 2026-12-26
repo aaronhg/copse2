@@ -80,7 +80,7 @@ export const visibleOf = (cc, node) => {
 export const synthTap = (cc, node, { endType = 'end', root } = {}) => {
   // EventTouch is at cc.EventTouch in dev builds but only cc.Event.EventTouch in some (minified) release
   // builds — resolve from either. cc.Touch is consistently top-level.
-  const EventTouch = cc.EventTouch || (cc.Event && cc.Event.EventTouch) || (cc.internal && cc.internal.EventTouch);
+  const EventTouch = cc.EventTouch || (cc.Event && cc.Event.EventTouch);
   if (!EventTouch || !cc.Touch) return false;
   const ET = (cc.Node && cc.Node.EventType) || {};
   const START = ET.TOUCH_START || 'touch-start';

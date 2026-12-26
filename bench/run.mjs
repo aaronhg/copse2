@@ -107,7 +107,6 @@ async function treeSection() {
     'until([reachable:<name>])': (api, f) => () => api.until([{ id: 'reachable', mods: [], arg: f.btnName, key: 'k' }]),
     'loadMetrics()': (api) => () => api.loadMetrics(),
     'record.drain() — idle tree': (api) => { api.record.start(); api.record.drain(); return () => api.record.drain(); },
-    'anchors()': (api) => () => api.anchors(),
   };
   const setup = (o) => {
     const t = {}; const f = installFakeCC(t, o); const api = install(t.cc, t);

@@ -5,7 +5,7 @@ A correction goes into the highest layer that can hold it: the code refuses the 
 
 ```bash
 npm run check -- --fast   # while working: build, types, lint, tests, de-id (~10s)
-npm run check             # before you hand a change over: the same + the mutants (~1 min) → .check/report.md
+npm run check             # before you hand a change over: the same + the mutants (~1.5 min) → .check/report.md
 ```
 
 ## What each check stops
@@ -13,6 +13,8 @@ npm run check             # before you hand a change over: the same + the mutant
 | check | stops |
 |---|---|
 | `test/misuse.test.js` | a call that can't mean what was written, accepted in silence: `connect({attach:true,…})`, `eval({expression})` |
+| `test/cli.test.js`, `test/mcp-stdio.test.js` | the real command as a process, a fake Chrome behind it: a `run` that is green for nothing, wrong exit codes, a browser left open, anything but answers on the MCP stdout |
+| `test/driver-promises.test.js`, `test/driver-input.test.js` | what a caller can't see is wrong: another tab, a click in the wrong place, an op that runs after it was given up on |
 | lint `own/race-clears-timer` | a timeout race that leaves its timer pending and holds the process open |
 | lint `own/wait-has-reason` | a fixed sleep nobody can tell from one that matters |
 | lint `own/silent-catch` | `catch {}` with no reason: failures that look like success |
@@ -36,8 +38,8 @@ npm run check             # before you hand a change over: the same + the mutant
 ## Adding a check
 
 1. Start from a mistake that happened. No mistake, no check.
-2. Put it in `checks/mutants.data.mjs` and run `node checks/mutants.mjs "<name>"`. It must say `SURVIVED`.
-3. Write the check, in the highest layer that can hold it. Its message says the cause and what to do instead; set `says`
+2. Put it in `checks/mutants.data.mjs`, without `by`, and run `node checks/mutants.mjs "<name>"`. It must say `SURVIVED`.
+3. Write the check, in the highest layer that can hold it, and put its command in `by`. Its message says the cause and what to do instead; set `says`
    on the mutant so that it proves it is that message.
 4. Run it again: no longer `SURVIVED`. If `CLAUDE.md` had a sentence for this, delete the sentence.
 

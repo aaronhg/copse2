@@ -102,20 +102,21 @@ test('driver: reload re-injects and its summary counts match a snapshot', async 
   assert.equal((await cp.reload({ enter: false })).enter.status, 'skipped');
 });
 
-const TOP = { kind: 'fw', detect: 'typeof FW !== "undefined"', helpers: { hi: '() => "hi"' }, top: { helpers: { title: '() => document.title' } } };
-test('driver: eval frame:"top" has the DOM builtins, then the profile top helpers once it detects, and again after a navigation', async () => {
-  const { chrome, cp } = await open({}, { enter: false, profiles: [TOP] });
+const FW = { kind: 'fw', detect: 'typeof FW !== "undefined"', helpers: { hi: '() => "hi"' } };
+test('driver: a framework that comes up after the inject is picked up by the next eval', async () => {
+  const { chrome, cp } = await open({}, { enter: false, profiles: [FW] });
+  assert.equal((await cp.eval('typeof hi')).value, 'undefined');
+  chrome.win.FW = 1; assert.equal((await cp.eval('hi()')).value, 'hi');
+});
+
+test('driver: eval frame:"top" has the DOM builtins, again after a navigation, and is one round trip once they are there', async () => {
+  const { chrome, cp } = await open({}, { enter: false });
   const top = (x) => cp.eval(x, { frame: 'top' });
-  assert.equal((await top('typeof $ + typeof title')).value, 'functionundefined', 'not detected yet: builtins only');
-  chrome.win.FW = 1;
-  assert.equal((await cp.eval('hi()')).value, 'hi', 'a late framework is picked up by the next eval');
-  assert.deepEqual(await top('title()'), { ok: true, value: 'game' });
-  assert.deepEqual(await top('title()'), { ok: true, value: 'game' });
-  await cp.reload({ enter: false });
-  assert.equal((await top('typeof $ + typeof title')).value, 'functionundefined', 'a fresh page has no framework yet');
-  chrome.win.FW = 1; await cp.eval('1');
-  assert.deepEqual(await top('title()'), { ok: true, value: 'game' }, 're-installed after the reload wiped it');
-  const card = await cp.help(); assert.equal(card.profile, 'fw'); assert.equal(card.top.helpers[0].name, 'title');
+  assert.deepEqual(await top('typeof $ + document.title'), { ok: true, value: 'functiongame' });
+  await chrome.navigate(); chrome.win.runs = 0;
+  assert.deepEqual(await top('window.runs++, typeof $'), { ok: true, value: 'function' });
+  assert.equal(chrome.win.runs, 1, 'the expression itself ran once: finding the builtins missing did not run it');
+  chrome.reset(); await top('1'); assert.equal(chrome.stats.calls, 1);
   await assert.rejects(() => cp.eval('1', { frame: 'nowhere' }), (e) => e.code === 'no-frame');
 });
 
@@ -154,7 +155,7 @@ test('driver: press attaches `changed`, the diff of what it did', async () => {
 // the eval just runs in a document that has no copse2 in it.
 test('driver: after an in-place navigation the FIRST eval re-injects and answers; its expression runs exactly once', async () => {
   const runs = []; const onDocument = (w) => { w.FW = 1; w.mark = () => { runs.push(w); return runs.length; }; };
-  const { chrome, cp } = await open({ onDocument }, { enter: false, profiles: [TOP] });
+  const { chrome, cp } = await open({ onDocument }, { enter: false, profiles: [FW] });
   for (const [expr, value] of [['mark(), hi()', 'hi'], ['mark(); await until("true", 50); return hi()', 'hi'], ['mark(), find("Canvas").name', 'Canvas']]) {
     await chrome.navigate(); runs.length = 0; const before = cp.reinjects;
     assert.deepEqual(await cp.eval(expr), { ok: true, value });
@@ -167,25 +168,11 @@ test('driver: after an in-place navigation the FIRST eval re-injects and answers
   chrome.reset(); await cp.eval('nope()'); assert.equal(chrome.stats.calls, 1);
 });
 
-test('driver: after an in-place navigation frame:"top" has the profile top helpers again on the first eval', async () => {
-  const { chrome, cp } = await open({ onDocument: (w) => { w.FW = 1; w.runs = 0; } }, { enter: false, profiles: [TOP] });
-  assert.equal((await cp.eval('title()', { frame: 'top' })).value, 'game');
-  await chrome.navigate();
-  assert.deepEqual(await cp.eval('runs++, title()', { frame: 'top' }), { ok: true, value: 'game' });
-  assert.equal(chrome.win.runs, 1); assert.equal(cp.reinjects, 1);
-  const P = (k) => ({ kind: k, detect: `window.FW === ${JSON.stringify(k)}`, top: { helpers: { who: `() => ${JSON.stringify(k)}` } } });
-  const two = await open({ onDocument: (w) => { w.FW = 'a'; } }, { enter: false, profiles: [P('a'), P('b')] });
-  const who = async () => (await two.cp.eval('who()', { frame: 'top' })).value;
-  assert.equal(await who(), 'a');
-  two.chrome.cfg.onDocument = (w) => { w.FW = 'b'; }; await two.chrome.navigate();
-  assert.deepEqual(await Promise.all([who(), who(), who()]), ['b', 'b', 'b'], 'a page with another framework gets ITS helpers, for concurrent calls too');
-});
-
 test('driver: a page navigated to one with no engine still fails loud, runs nothing, and leaves the outer page readable', async () => {
   const { chrome, cp } = await open({}, { enter: false, rebootTries: 0.2, rebootCooldown: 5000 });
   chrome.cfg.engineMs = null; await chrome.navigate();
   assert.deepEqual(await cp.eval('typeof $ + document.title', { frame: 'top' }), { ok: true, value: 'functiongame' });
-  assert.equal(cp.reinjects, 0, 'no profile brings top helpers, so reading the outer page did not go looking for the game');
+  assert.equal(cp.reinjects, 0, 'reading the outer page did not go looking for the game');
   await assert.rejects(() => cp.eval('window.ran = 1'), (e) => { assert.equal(e.code, 'no-engine'); assert.equal(e.recoverable, true); return true; });
   await assert.rejects(() => cp.eval('window.ran = 1'), (e) => e.code === 'boot-failed');
   assert.equal(chrome.win.ran, undefined);
@@ -224,18 +211,9 @@ test('waits: a one-shot process ends when its work does — no leftover timer ke
   const p = spawn(process.execPath, ['--input-type=module', '-e', src], { cwd: new URL('..', import.meta.url).pathname });
   let answered = 0, out = '', err = '';
   p.stdout.on('data', (d) => { answered = performance.now(); out += d; }); p.stderr.on('data', (d) => { err += d; });
-  const code = await new Promise((res) => p.on('exit', res));
+  const code = await new Promise((res) => p.on('close', res));
   assert.equal(code, 0, err); assert.equal(out.trim(), '2');
   assert.ok(performance.now() - answered < 1000, `lingered ${Math.round(performance.now() - answered)}ms after answering`);
-});
-
-test('waits: eval frame:"top" is one round trip once the helpers are in place, and never runs without them', async () => {
-  const { chrome, cp } = await open({ onDocument: (w) => { w.FW = 1; } }, { enter: false, profiles: [TOP] });
-  assert.equal((await cp.eval('title()', { frame: 'top' })).value, 'game');
-  chrome.reset(); assert.equal((await cp.eval('title()', { frame: 'top' })).value, 'game'); assert.equal(chrome.stats.calls, 1);
-  chrome.win.runs = 0; delete chrome.win.__copseTop;   // the top page lost them without a navigation copse2 saw
-  assert.deepEqual(await cp.eval('window.runs++, title()', { frame: 'top' }), { ok: true, value: 'game' });
-  assert.equal(chrome.win.runs, 1, 'the expression itself ran once — finding the helpers missing did not run it');
 });
 
 test('waits: a framework that comes up late is picked up soon after it does, and its steps keep their interval', async () => {

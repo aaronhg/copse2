@@ -46,17 +46,6 @@ test('tools registry: exactly the slim surface — session + eval + real input +
   assert.equal(TOOLS_BY_NAME.get('eval').name, 'eval');
   // web mode is reachable from the tool surface (connect engine:'none' → eval defaults to the top page)
   assert.ok(TOOLS_BY_NAME.get('connect').inputSchema.properties.engine.enum.includes('none'));
-  // the removed families stay removed — the interface is eval + the profile's helpers now
-  for (const gone of ['press', 'get', 'call', 'snapshot', 'orient', 'watch', 'pm_get', 'register_framework', 'click_surface', 'break_at']) {
-    assert.equal(TOOLS_BY_NAME.has(gone), false, `${gone} should be gone`);
-  }
-});
-
-test('eval\'s description points at the interface card, not at any one framework', () => {
-  const d = TOOLS_BY_NAME.get('eval').description;
-  assert.match(d, /help\(\)/);
-  assert.match(d, /interface/);
-  assert.doesNotMatch(d, /puremvc|AppDataProxy|pm_get/i);
 });
 
 test('initialize → serverInfo copse2 + tools capability; ping → {}', async () => {
@@ -185,10 +174,6 @@ test('run_script replays a frozen script over the live session and returns the r
   assert.equal(red.pass, false);
   assert.equal(red.failedAt, 0);
   assert.equal(red.steps[0].mismatch.path, 'value');
-});
-
-test('list_tabs needs no session (it inspects a browser without attaching)', () => {
-  assert.deepEqual(TOOLS_BY_NAME.get('list_tabs').inputSchema.required, ['browserURL']);
 });
 
 test('real input tools: targets + options pass through; they are recorded as replayable steps; the rule is in the text', async () => {

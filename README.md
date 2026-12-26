@@ -8,4 +8,6 @@ npm install && npm run build
 claude mcp add copse2 -- node /abs/path/to/copse2/src/cli.js mcp
 ```
 
+`copse2 <command>` in the docs is `node src/cli.js <command>`, or run `npm link` once.
+
 Working on the code: [`CLAUDE.md`](CLAUDE.md). Using it: [`docs/MCP.md`](docs/MCP.md). MIT.

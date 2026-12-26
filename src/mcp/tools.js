@@ -13,7 +13,7 @@
 import { runScript, truncate } from '../script.js';
 
 const needCp = (state) => {
-  if (!state.cp) throw new Error('no open game — call the `connect` tool with a url first');
+  if (!state.cp) throw new Error(`no open game — call the \`connect\` tool with a url first${state.openError ? ` (the one given at the start did not open: ${state.openError})` : ''}`);
   return state.cp;
 };
 
@@ -71,11 +71,11 @@ export const TOOLS = [
         browserURL: { type: 'string', description: 'CDP URL of an existing Chrome (e.g. http://127.0.0.1:9222) — required for attach' },
         attach: { type: 'boolean', description: 'drive an already-open tab (no navigation) instead of opening a new one' },
         match: { description: 'when attach:true, pick the open tab to drive: a URL substring, a LIST of substrings (ALL must be present), or {url?,title?}. >1 tab matches → an error listing them (use `list_tabs` first, or `pick`). Omit match AND url → the ACTIVE tab.' },
-        pick: { type: 'number', description: 'when several tabs match, attach to this index (from the ambiguity list / list_tabs) instead of erroring' },
+        pick: { type: 'number', description: 'when several tabs match, attach to the one with this index in the list the error shows (the matching tabs only, so NOT the index from list_tabs)' },
         profiles: { type: 'array', items: {}, description: 'extra profiles (objects or file paths) tried BEFORE the auto-loaded copse.profiles.mjs' },
         enter: { type: 'boolean', description: 'run the profile\'s enter recipe after connecting (default true)' },
         preboot: { description: 'scripts to run BEFORE the game boots, for this session only: {name: "js statements" | {match: "url regex", src}}, a .js file path, or one source string. Launch mode: runs on the first load. Attach mode: the page is already loaded — use reload({preboot}) instead (or call reload after). Nothing is saved; disconnecting removes them.' },
-        engine: { type: 'string', enum: ['cocos', 'pixi', 'none'], description: 'which engine layer to drive (default cocos). "pixi" = PixiJS 8: the bundle is injected pre-boot, so it must be set at connect time. "none" = a plain web page: no inject / profile / enter, eval defaults to the top page.' },
+        engine: { type: 'string', enum: ['cocos', 'pixi', 'auto', 'none'], description: 'which engine layer to drive (default cocos). "auto" looks which one the page has. "pixi" = PixiJS 8: the bundle is injected pre-boot, so it must be set at connect time. "none" = a plain web page: no inject / profile / enter, eval defaults to the top page.' },
       },
     },
     run: async (state, a) => {
@@ -112,7 +112,7 @@ export const TOOLS = [
   },
   {
     name: 'list_tabs',
-    description: "List the open tabs in a running Chrome (started with --remote-debugging-port) WITHOUT attaching — [{index,url,title,active}]. Use it BEFORE connect to see which tab to attach when several look alike: read the titles, then connect with attach:true + a fuller `match` (a list ANDs; title matches too) or `pick:<index>`. No session needed.",
+    description: "List the open tabs in a running Chrome (started with --remote-debugging-port) WITHOUT attaching — [{index,url,title,active}]. Use it BEFORE connect to see which tab to attach when several look alike: read the titles, then connect with attach:true + a fuller `match` (a list ANDs; title matches too). No session needed.",
     inputSchema: { type: 'object', properties: { browserURL: { type: 'string', description: 'CDP URL of the Chrome to inspect (e.g. http://127.0.0.1:9222)' } }, required: ['browserURL'] },
     run: async (state, a) => { const { browseTabs } = await import('../drivers/puppeteer.js'); return { data: { tabs: await browseTabs({ browserURL: a.browserURL }) } }; },
   },
@@ -125,8 +125,8 @@ export const TOOLS = [
   {
     name: 'eval',
     record: true,
-    description: "Run JS in the game frame (main world) — copse2's primary tool: compose what you need. Every eval has an EVAL CONTEXT in scope: the builtins find(path) / walk(fn, from?) / synthTap(nodeOrPath) / sleep(ms) / until(cond, timeoutMs, intervalMs) / hook(obj, method, fn) / unhookAll() / help(), sample(name, what, opts) / sampled(name) / unsample(name) for a time series that outlives one eval (arm it, trigger the action in a later eval, read it back — a state that lives for a few hundred ms), plus the helpers of this game's PROFILE — which helpers exist depends on the game: read the `interface` card connect returned, or call help(). `cc` and `window` are in reach too. Pass an IIFE for multi-statement logic; top-level await works (a returned Promise is awaited). Returns {ok, value} (JSON-safe) or {ok:false, error}. frame:'top' runs in the OUTER page instead (the game usually sits in a cross-origin iframe it can't reach from inside): the profile's top helpers + $ / $$ / rect / sleep / until are in scope there — see `interface.top`. On a session connected with engine:\"none\" (a web page) frame:'top' is the default.",
-    inputSchema: { type: 'object', properties: { expr: { type: 'string', description: 'a JS expression (or IIFE) evaluated in the game frame with the eval context in scope' }, timeout: { type: 'string', description: "how long to allow before failing loud (default '60s'). Raise it for a deliberately long await/poll; it exists so a wedged renderer can't hang the call forever." }, frame: { type: 'string', description: "where to run: omit = the game frame (the top page under engine:'none'); 'top' = the outer page (top helpers + DOM builtins); any other string = the first frame whose URL contains it (plain eval)" } }, required: ['expr'] },
+    description: "Run JS in the game frame (main world) — copse2's primary tool: compose what you need. Every eval has an EVAL CONTEXT in scope: the builtins find(path) / walk(fn, from?) / synthTap(nodeOrPath) / sleep(ms) / until(cond, timeoutMs, intervalMs) / hook(obj, method, fn) / unhookAll() / help(), sample(name, what, opts) / sampled(name) / unsample(name) for a time series that outlives one eval (arm it, trigger the action in a later eval, read it back — a state that lives for a few hundred ms), plus the helpers of this game's PROFILE — which helpers exist depends on the game: read the `interface` card connect returned, or call help(). `cc` and `window` are in reach too. Pass an IIFE for multi-statement logic; top-level await works (a returned Promise is awaited). Returns {ok, value} (JSON-safe) or {ok:false, error}. frame:'top' runs in the OUTER page instead (the game usually sits in a cross-origin iframe it can't reach from inside): $ / $$ / rect / sleep / until are in scope there. On a session connected with engine:\"none\" (a web page) frame:'top' is the default.",
+    inputSchema: { type: 'object', properties: { expr: { type: 'string', description: 'a JS expression (or IIFE) evaluated in the game frame with the eval context in scope' }, timeout: { type: 'string', description: "how long to allow before failing loud (default '60s'). Raise it for a deliberately long await/poll; it exists so a wedged renderer can't hang the call forever." }, frame: { type: 'string', description: "where to run: omit = the game frame (the top page under engine:'none'); 'top' = the outer page (with the DOM builtins); any other string = the first frame whose URL contains it (plain eval)" } }, required: ['expr'] },
     run: async (state, a) => ({ data: await needCp(state).eval(a.expr, { ...(a.timeout ? { timeout: a.timeout } : {}), ...(a.frame ? { frame: a.frame } : {}) }) }),
   },
   {
@@ -165,15 +165,18 @@ export const TOOLS = [
   },
   {
     name: 'logs',
-    description: "Recent console output + uncaught errors captured from the game (all frames): [{level, text, t, stack?}]. SERVER-SIDE filtered so a chatty game's output never blows the token budget: `grep` (case-insensitive regex), `level` ('error'|'warn'|'log'|…|'pageerror'), `tail` (last N), `since` (an index — pass the count you've already seen). Combine them (since → level → grep → tail).",
-    inputSchema: { type: 'object', properties: { grep: { type: 'string', description: 'case-insensitive regex over the log text' }, level: { type: 'string', description: "keep only this console level ('error'|'warn'|'log'|'info'|'debug'|'pageerror')" }, tail: { type: 'number', description: 'keep only the last N matching lines' }, since: { type: 'number', description: 'return logs from this index onward (default 0 = all)' } } },
+    description: "Recent console output + uncaught errors captured from the game (all frames): [{level, text, t, stack?}]. SERVER-SIDE filtered so a chatty game's output never blows the token budget: `grep` (case-insensitive regex), `level` ('error'|'warn'|'log'|…|'pageerror'), `tail` (last N), `since` (the `i` of the last row you saw + 1). Combine them (since → level → grep → tail).",
+    inputSchema: { type: 'object', properties: { grep: { type: 'string', description: 'case-insensitive regex over the log text' }, level: { type: 'string', description: "keep only this console level ('error'|'warn'|'log'|'info'|'debug'|'pageerror')" }, tail: { type: 'number', description: 'keep only the last N matching lines' }, since: { type: 'number', description: 'only rows logged from this `i` on: the `i` of the last row you saw + 1 (default 0 = all)' } } },
     run: async (state, a) => ({ data: await needCp(state).logs(a || {}) }),
   },
   {
     name: 'run_script',
     description: 'Run a sequence of steps in ONE call — a frozen playback script, or your ad-hoc batch (steps run back-to-back, no agent-turn latency between). A step is {op:"eval", expr, timeout?, frame?} (the eval context is in scope, same as the eval tool), {op:"input.click"|"input.touch", at|css(+frame)|node, holdMs?, button?}, {op:"input.key", key, holdMs?}, {op:"viewport", width, height | reset}, {op:"sleep", ms}, {op:"logs", since?} or {op:"screenshot", opts?} — dump_script emits exactly these. `script` = {name?, continueOnFail?, steps:[…]}; a step may carry `expect` (subset match: primitives ===, objects by key, arrays CONTAINS). No expect → passes on ok!==false; result.errors (a console error / throw during the step) fails it unless allowErrors, or narrow with `ignoreErrors` (regex|regex[]) / `errorGate` ("uncaught" | "off"). Stops at the first fail unless continueOnFail:true. A passing eval step auto-captures its (truncated) value; capture:false suppresses. Returns {pass, failedAt?, steps}.',
     inputSchema: { type: 'object', properties: { script: { type: 'object', description: 'the script: {name?, continueOnFail?, steps:[{op, expr?/ms?/since?/opts?, expect?, allowErrors?}, …]}' } }, required: ['script'] },
-    run: async (state, a) => ({ data: await runScript(needCp(state), a.script) }),
+    run: async (state, a) => {
+      const cp = needCp(state), r = await runScript(cp, a.script), e = cp.lastEnter;
+      return { data: { ...r, ...(e && ['timeout', 'error'].includes(e.status) ? { enter: e } : !e && (cp.paused || cp.stalled) ? { enter: { status: 'not-run' } } : {}) } };   // said, not judged: the agent may have got the game going by hand since
+    },
   },
   {
     name: 'dump_script',

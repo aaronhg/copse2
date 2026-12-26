@@ -10,7 +10,7 @@
 // renderPipeId (pixitype — the whole addressing scheme), and the AppScreen anchors (§3).
 import { describeProfile } from '../core/profile.js';
 import { pixiType, gameLabel, isText } from './pixitype.js';
-import { makePixiSurface, findAnchors, isAnchor } from './anchors.js';
+import { makePixiSurface, findAnchors } from './anchors.js';
 
 const present = (v) => v !== undefined && v !== null;
 
@@ -64,7 +64,7 @@ export function probe(app, target = globalThis, version) {
   })(stage, 0);
 
   const surface = makePixiSurface(stage);
-  const anchors = findAnchors(stage, () => null);
+  const anchors = findAnchors(stage, () => null, surface);
   out.tree = {
     nodes: total, types,
     gameLabels: labelled,                    // labels the GAME set (identity)
@@ -73,7 +73,6 @@ export function probe(app, target = globalThis, version) {
     pressable: withListeners,                // …and carrying listeners: what asButton actually accepts
     texts,                                   // what snapshot/diff labelChanged can observe
     anchors: anchors.length,                 // AppScreen-shaped nodes (show/hide/resize)
-    stageIsAnchor: isAnchor(stage),
   };
   out.coupling = {
     renderPipeId: Object.keys(types).some((t) => t !== 'Container' && t !== 'Unknown'), // duck-typing works

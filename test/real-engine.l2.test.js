@@ -40,7 +40,7 @@ for (const ver of versions) {
 
     // Register real listeners the way NodeEventProcessor does: invoker.on(type, callback, target).
     const cap = new CallbacksInvoker();
-    cap.on('click', function onBuy() {}, { constructor: { name: 'ShopCtrl' } });
+    cap.on('click', function onBuy() {}, { constructor: { name: 'ShopController' } });
     cap.on('touch-start', function onTap() {}, { constructor: { name: 'Mask' } });
 
     const rt = cocosRuntime(fakeCc(class Button {}));
@@ -49,7 +49,7 @@ for (const ver of versions) {
     assert.deepEqual(handlers.map((h) => h.type).sort(), ['click', 'touch-start']);
     const click = handlers.find((h) => h.type === 'click');
     assert.equal(click.fn, 'onBuy', 'real CallbackInfo.callback surfaced');
-    assert.equal(click.target, 'ShopCtrl', 'real CallbackInfo.target surfaced');
+    assert.equal(click.target, 'ShopController', 'real CallbackInfo.target surfaced');
   });
 
   test(`L2 [${ver}]: the Button's OWN listener is filtered out (identity filter vs real CallbackInfo.target)`, async () => {

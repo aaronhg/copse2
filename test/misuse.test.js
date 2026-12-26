@@ -32,3 +32,24 @@ test('MCP: an argument the tool does not have is named, with the ones it does ha
   assert.deepEqual(ran, []);
   assert.equal((await call('eval', { expr: '1' })).isError, undefined);
 });
+
+test('MCP: a required argument that is not there is named — eval() without expr used to answer ok', async () => {
+  const handle = createDispatcher({ cp: { eval: () => assert.fail('it ran') } });
+  for (const args of [{}, null, { expr: '' }, { timeout: '5s' }]) {
+    const { result } = await handle({ id: 1, method: 'tools/call', params: { name: 'eval', arguments: args } });
+    assert.equal(result.isError, true); assert.match(result.content[0].text, /\[bad-arg\] eval needs `expr`/);
+  }
+});
+
+test('MCP run_script: says so when the game was never entered, and runs all the same', async () => {
+  const run = async (more) => { const { result } = await createDispatcher({ cp: { eval: async () => ({ ok: true }), ...more } })({ id: 1, method: 'tools/call', params: { name: 'run_script', arguments: { script: { steps: [{ op: 'eval', expr: '1' }] } } } }); return JSON.parse(result.content[0].text); };
+  assert.deepEqual((({ pass, enter }) => [pass, enter.status])(await run({ lastEnter: { status: 'timeout' } })), [true, 'timeout']);
+  assert.equal((await run({ stalled: true, lastEnter: null })).enter.status, 'not-run'); assert.equal((await run({ lastEnter: { status: 'done' } })).enter, undefined);
+});
+
+test('MCP: a call that may have happened is never tagged as safe to repeat', async () => {
+  const says = async (code) => (await createDispatcher({ cp: { eval: async () => { throw Object.assign(new Error('x'), { copse: true, recoverable: true, code }); } } })({ id: 1, method: 'tools/call', params: { name: 'eval', arguments: { expr: '1' } } })).result.content[0].text;
+  const r = JSON.parse((await createDispatcher({ cp: { eval: async () => { throw Object.assign(new Error('x'), { copse: true, recoverable: true, code: 'interrupted' }); } } })({ id: 1, method: 'tools/call', params: { name: 'run_script', arguments: { script: { steps: [{ op: 'eval', expr: '1' }] } } } })).result.content[0].text);
+  assert.equal(r.steps[0].result.recoverable, undefined, 'nor in a script');
+  assert.equal(await says('interrupted'), '✗ [interrupted] x'); assert.equal(await says('init-pending'), '✗ [recoverable] [init-pending] x');
+});

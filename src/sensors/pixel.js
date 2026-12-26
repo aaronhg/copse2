@@ -22,33 +22,25 @@ export const DEFAULT_GRID = 16;
 
 /**
  * Average-pool a region of an RGBA raster into a GRID×GRID×3 signature (means in 0..1, alpha ignored —
- * a screenshot composite is opaque). `rect` (integer pixel coords into the buffer) samples a sub-region;
- * omit it for the whole image. Cells with no covered pixels stay 0.
+ * a screenshot composite is opaque). Cells with no covered pixels stay 0.
  * @param {ArrayLike<number>} rgba row-major RGBA, length ≥ width*height*4
  * @param {number} width
  * @param {number} height
- * @param {{grid?:number, rect?:{x:number,y:number,w:number,h:number}}} [opts]
+ * @param {{grid?:number}} [opts]
  * @returns {Float64Array} length grid*grid*3
  */
 export function signature(rgba, width, height, opts = {}) {
   const grid = opts.grid || DEFAULT_GRID;
-  const r = opts.rect;
-  const x0 = r ? Math.round(r.x) : 0;
-  const y0 = r ? Math.round(r.y) : 0;
-  const rw = r ? Math.round(r.w) : width;
-  const rh = r ? Math.round(r.h) : height;
   const out = new Float64Array(grid * grid * 3);
   for (let gy = 0; gy < grid; gy++) {
-    const py0 = y0 + Math.floor((gy * rh) / grid);
-    const py1 = y0 + Math.floor(((gy + 1) * rh) / grid);
+    const py0 = Math.floor((gy * height) / grid);
+    const py1 = Math.floor(((gy + 1) * height) / grid);
     for (let gx = 0; gx < grid; gx++) {
-      const px0 = x0 + Math.floor((gx * rw) / grid);
-      const px1 = x0 + Math.floor(((gx + 1) * rw) / grid);
+      const px0 = Math.floor((gx * width) / grid);
+      const px1 = Math.floor(((gx + 1) * width) / grid);
       let sr = 0, sg = 0, sb = 0, n = 0;
       for (let py = py0; py < py1; py++) {
-        if (py < 0 || py >= height) continue;
         for (let px = px0; px < px1; px++) {
-          if (px < 0 || px >= width) continue;
           const i = (py * width + px) * 4;
           sr += rgba[i]; sg += rgba[i + 1]; sb += rgba[i + 2]; n++;
         }

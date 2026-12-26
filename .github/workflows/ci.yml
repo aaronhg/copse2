@@ -32,7 +32,7 @@ jobs:
   # in its own job: it runs the tests some 25 times over, on copies, and would slow the answer above down
   mutants:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

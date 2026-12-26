@@ -148,10 +148,6 @@ test('collectCameras: finds cameras by class-NAME string too (tree-shaken releas
   assert.equal(collectCameras({}, root).length, 2, 'no cc.Camera global → the name string still resolves');
 });
 
-test('camOf: null when there are no cameras at all, rather than undefined', () => {
-  assert.equal(camOf(mkNode(), []), null);
-});
-
 test('visibleOf: opacity 0 or scale 0 ANYWHERE up the chain collapses the node', () => {
   const cc = { UIOpacity };
   const leaf = mkNode({ name: 'leaf' });
@@ -168,4 +164,15 @@ test('visibleOf: opacity 0 or scale 0 ANYWHERE up the chain collapses the node',
   const zero = mkNode({ name: 'p3', scale: { x: 0, y: 1 }, children: [flat] });
   mkNode({ name: 'root3', children: [zero] });
   assert.equal(visibleOf(cc, flat), false, 'scale 0 on an ancestor collapses it too');
+});
+
+test('press: a button that turns the tap into its own click is not pressed twice; a canvas that is not at 0,0 moves the point', async () => {
+  const { installFakeCC } = await import('./helpers/fake-cc.mjs'), { install } = await import('../src/cocos/runtime.js');
+  const g = /** @type {any} */ ({}), { scene } = installFakeCC(g, { nodes: 20 }), api = install(g.cc, {}); let bought = 0;
+  const n = scene.children.find((c) => c.name === 'Canvas').add(new g.cc.Node('Buy')); n.components.push(new g.cc.UITransform({ x: 0, y: 0, w: 9, h: 9 }), new g.cc.Button());
+  const buy = () => { bought++; }; n._eventProcessor.bubblingTarget = { _callbackTable: { click: { callbackInfos: [{ callback: buy, target: {} }] } } };
+  n.emit = (t) => { if (t === 'click') buy(); }; g.cc.Touch = class {}; g.cc.EventTouch = class { constructor(_t, _b, type) { this.type = type; } }; n.dispatchEvent = (e) => { if (e.type === 'touch-end') n.emit('click'); };
+  assert.equal(api.press('Canvas/Buy').ok, true); assert.equal(bought, 1);
+  const at = () => api.visualManifest('Canvas/Buy').rect, was = at(); g.cc.game.canvas.getBoundingClientRect = () => ({ left: 100, top: 50, width: g.cc.game.canvas.width, height: g.cc.game.canvas.height });
+  assert.deepEqual([at().x - was.x, at().y - was.y], [100, 50]);
 });

@@ -27,7 +27,7 @@ import { wrap } from './wrap.js';
 /** @typedef {{sig?:string, doc?:string, impl:string, check?:string}} HelperSpec */
 /** @typedef {{name:string, when:string, do:string}} EnterStep */
 /** @typedef {{done:string, steps?:EnterStep[], timeout?:number, interval?:number}} EnterSpec */
-/** @typedef {{kind:string, detect?:string, detectWait?:number, helpers?:Record<string,HelperSpec>, enter?:EnterSpec, top?:{helpers?:Record<string,HelperSpec>}, preboot?:Record<string,string|{match?:string, src:string}>}} Profile */
+/** @typedef {{kind:string, detect?:string, detectWait?:number, helpers?:Record<string,HelperSpec>, enter?:EnterSpec, preboot?:Record<string,string|{match?:string, src:string}>}} Profile */
 
 // How long a page keeps re-trying `detect` when no profile applied at install time. Profiles are installed
 // the moment copse2 injects, which can be before the framework exists (a PureMVC facade is built by the
@@ -58,7 +58,7 @@ export const BUILTIN_DOCS = [
   { name: 'until', sig: 'until(cond, timeoutMs=30000, intervalMs=100)', doc: 'await until a function / expression string is truthy; resolves its value, throws on timeout' },
   { name: 'hook', sig: 'hook(obj, method, fn)', doc: 'wrap obj[method]: fn(orig, args) runs with the same `this` (call orig.apply(this, args) yourself); returns unhook(). Wrap the function that DISPATCHES, not only the convenience method that calls it: an async path may skip the latter' },
   { name: 'unhookAll', sig: 'unhookAll()', doc: 'restore every hook() still in place' },
-  { name: 'sample', sig: "sample(name, what, { every=50|'pull', for=10000, limit=2000, overflow='stop'|'drop', changesOnly, keyBy, fields, startOn })", doc: "record a time series IN-PAGE without blocking: `what` (fn or expression string) is read every `every` ms (or on each sampled() with 'pull'), copied at sample time, throws kept as error rows. startOn: [obj,'method'] starts on the game's first call to it, or a condition. changesOnly keeps value changes; keyBy:'ref' turns a list into per-key deltas {changed, removed, base}. Auto-stops at `for` ms / `limit` rows" },
+  { name: 'sample', sig: "sample(name, what, { every=50, for=10000, limit=2000, changesOnly, startOn })", doc: "record a time series IN-PAGE without blocking: `what` (fn or expression string) is read every `every` ms, copied at sample time, throws kept as error rows. startOn: [obj,'method'] starts on the game's first call to it, or a condition. changesOnly keeps value changes. Auto-stops at `for` ms / `limit` rows" },
   { name: 'sampled', sig: 'sampled(name?, { since, consume })', doc: 'read a sampler → { state, reason?, rows:[{i,t,v}|{i,t,error}|{i,t,changed,removed,base?}], next, dropped, errors? }; consume:true returns only what is new and frees it; no name → a summary of all' },
   { name: 'unsample', sig: 'unsample(name?)', doc: 'stop and forget a sampler (no name → all); restores a startOn hook. Read with sampled() first' },
   { name: 'help', sig: 'help()', doc: 'this card: the profile in effect, its helpers (live-checked) and these builtins' },
@@ -261,11 +261,25 @@ export function card(ctx, target) {
   };
 }
 
+/** What is wrong with an enter recipe, one message each. A recipe that can't work must not pass for "no recipe". */
+function enterProblems(e) {
+  const out = [];
+  const tryCompile = (label, src) => { if (typeof src === 'boolean') return; if (typeof src !== 'string') out.push(`${label}: expected a source string, got ${typeof src}`); else try { compile(src); } catch (err) { out.push(`${label}: ${(err && err.message) || err}`); } };
+  if (!e.done) out.push('enter: needs a `done` expression'); else tryCompile('enter.done', e.done);
+  for (const [i, st] of (e.steps || []).entries()) {
+    const nm = (st && st.name) || `steps[${i}]`;
+    if (!st || !st.when || !st.do) { out.push(`enter.${nm}: a step needs \`when\` and \`do\``); continue; }
+    tryCompile(`enter.${nm}.when`, st.when); tryCompile(`enter.${nm}.do`, st.do);
+  }
+  return out;
+}
+
 /**
  * One tick of the ENTER recipe. Returns {done:true} when `done` holds; otherwise runs the first step whose
  * `when` holds and returns {done:false, fired:name}; {done:false} when nothing applied this tick.
  * No profile active yet: {done:false, pending:'detect'} while detection is still being retried, then
- * {noProfile:true, kinds}. {noEnter:true} when no profiles are installed or the active one has no recipe.
+ * {noProfile:true, kinds}. {noEnter:true} when no profiles are installed or the active one has no recipe;
+ * {badEnter:message} when it has one that can't work.
  * A `when`/`done` that throws counts as false (the page is mid-load — that's what ticking is for); a `do`
  * that throws is reported, not swallowed. `look`: only say where the recipe stands — no step runs.
  * @param {any} ctx @param {any} target @param {{look?:boolean}} [o]
@@ -275,9 +289,11 @@ export function enterTick(ctx, target, { look = false } = {}) {
   const st = target.__copseProfile;
   if (st && !st.active && st.kinds && st.kinds.length) return detectWaitLeft(target) > 0 ? { done: false, pending: 'detect' } : { noProfile: true, kinds: st.kinds };
   const e = st && st.active && st.active.enter;
-  if (!e || !e.done) return { noEnter: true };
+  if (!e) return { noEnter: true };
+  if (st.enterBad === undefined) st.enterBad = enterProblems(e).map((m) => `${st.active.kind}.${m}`).join('; ');
   let done = false; try { done = !!evalIn(ctx, e.done); } catch { done = false; }
   if (done) return { done: true };
+  if (st.enterBad) return { badEnter: st.enterBad };
   if (look) return { done: false };
   for (const s of e.steps || []) {
     let hit = false; try { hit = !!evalIn(ctx, s.when); } catch { hit = false; }
@@ -325,7 +341,8 @@ export function checkProfileSources(p) {
   if (!p || typeof p !== 'object' || typeof p.kind !== 'string' || !p.kind) errs.push(`${kind}: a profile needs a non-empty string \`kind\``);
   const tryCompile = (label, src) => {
     if (src == null) return;
-    if (typeof src !== 'string') { errs.push(`${kind}.${label}: expected a source string (or a closure-free function), got ${typeof src}`); return; }
+    if (typeof src !== 'string') { errs.push(`${kind}.${label}: expected a source string, got ${typeof src}`); return; }
+    if (/\bFacade\s*\.\s*getInstance\s*\(\s*\)/.test(src)) errs.push(`${kind}.${label}: read \`Facade.instance\`. Called too early, getInstance() builds the base singleton and the game hangs in loading`);
     try { compile(src); } catch (e) { errs.push(`${kind}.${label}: ${(e && e.message) || e}`); }
   };
   if (!p || typeof p !== 'object') return errs;
@@ -344,48 +361,20 @@ export function checkProfileSources(p) {
     try { new Function(src); } catch (e) { errs.push(`${kind}.preboot.${name}: ${(e && e.message) || e}`); }
     if (spec && typeof spec === 'object' && spec.match != null) { try { new RegExp(String(spec.match)); } catch (e) { errs.push(`${kind}.preboot.${name}.match: ${(e && e.message) || e}`); } }
   }
-  if (p.top && p.top.helpers) {
-    for (const [name, h] of Object.entries(p.top.helpers)) {
-      if (!IDENT.test(name)) errs.push(`${kind}.top.${name}: not a valid identifier`);
-      if (TOP_BUILTIN_DOCS.some((d) => d.name === name)) errs.push(`${kind}.top.${name}: shadows a top builtin — rename it`);
-      const impl = typeof h === 'string' ? h : h && h.impl;
-      if (!impl) errs.push(`${kind}.top.${name}: no impl`); else tryCompile(`top.${name}.impl`, impl);
-      if (h && typeof h === 'object') tryCompile(`top.${name}.check`, h.check);
-    }
-  }
-  if (p.enter) {
-    if (!p.enter.done) errs.push(`${kind}.enter: needs a \`done\` expression`); else tryCompile('enter.done', p.enter.done);
-    for (const [i, st] of (p.enter.steps || []).entries()) {
-      const nm = (st && st.name) || `steps[${i}]`;
-      if (!st || !st.when || !st.do) { errs.push(`${kind}.enter.${nm}: a step needs \`when\` and \`do\``); continue; }
-      tryCompile(`enter.${nm}.when`, st.when); tryCompile(`enter.${nm}.do`, st.do);
-    }
-  }
+  if (p.enter) errs.push(...enterProblems(p.enter).map((m) => `${kind}.${m}`));
   return errs;
 }
 
-// ---- the OUTER page: top-frame helpers ------------------------------------------------------------------
+// ---- the OUTER page ----------------------------------------------------------------------------------------
 // The game usually runs in a (cross-origin) iframe, so an in-game helper can't touch the page around it —
-// the same-origin policy blocks window.top.document. The driver can: CDP evaluates in any frame. A profile's
-// `top: { helpers }` are installed into the TOP frame with their own small context, and `eval({frame:'top'})`
-// runs there. The DOM builtins below are what that layer needs; a real (trusted) click on what they find is
-// the driver's job, not the page's.
-export const TOP_BUILTIN_DOCS = [
-  { name: '$', sig: '$(selector)', doc: 'document.querySelector' },
-  { name: '$$', sig: '$$(selector)', doc: 'Array.from(document.querySelectorAll)' },
-  { name: 'rect', sig: 'rect(elOrSelector)', doc: '{x, y, w, h, cx, cy} in top-page CSS px (what a real click at cx,cy hits), or null' },
-  { name: 'sleep', sig: 'sleep(ms)', doc: 'await sleep(500)' },
-  { name: 'until', sig: 'until(cond, timeoutMs=30000, intervalMs=100)', doc: 'await a function / expression string until truthy' },
-  { name: 'help', sig: 'help()', doc: 'this card (top-frame part)' },
-];
-
+// the same-origin policy blocks window.top.document. The driver can: CDP evaluates in any frame, and
+// `eval({frame:'top'})` runs there with the DOM builtins below in scope. A real (trusted) click on what they
+// find is the driver's job, not the page's.
 /**
- * Install top-frame helpers on `window.__copseTop`. SELF-CONTAINED on purpose — the driver passes this
- * function straight to frame.evaluate (serialized by source), so it may not reference anything outside
- * itself. Re-installing replaces the previous set.
- * @param {{kind:string|null, key?:string, helpers:Record<string,any>}} spec
+ * Install the outer page's eval context on `window.__copseTop`. SELF-CONTAINED on purpose — the driver passes
+ * this function straight to frame.evaluate (serialized by source), so it may not reference anything outside itself.
  */
-export function installTop(spec) {
+export function installTop() {
   const g = /** @type {any} */ (globalThis);
   const doc = g.document;
   const ctx = /** @type {any} */ ({});
@@ -410,34 +399,9 @@ export function installTop(spec) {
       await ctx.sleep(intervalMs);
     }
   };
-  const RESERVED = ['$', '$$', 'rect', 'sleep', 'until', 'help'];
-  const names = []; const errors = []; const specs = (spec && spec.helpers) || {};
-  for (const name of Object.keys(specs)) {
-    const h = specs[name]; const src = typeof h === 'string' ? h : h && h.impl;
-    if (!/^[A-Za-z_$][\w$]*$/.test(name)) { errors.push(name + ': not a valid identifier'); continue; }
-    if (RESERVED.indexOf(name) >= 0) { errors.push(name + ': shadows a top builtin — rename it'); continue; }
-    try { ctx[name] = evalIn(src); names.push(name); } catch (e) { errors.push(name + ': ' + ((e && e.message) || e)); }
-  }
-  const show = (v) => {
-    if (v && typeof v === 'object') { const n = v.constructor && v.constructor.name; if (n && n !== 'Object' && n !== 'Array') return '<' + n + '>'; }
-    let s2; try { s2 = JSON.stringify(v); } catch { s2 = String(v); }
-    return s2 === undefined ? String(v) : (s2.length > 80 ? s2.slice(0, 77) + '...' : s2);
-  };
-  const card = () => ({
-    kind: spec && spec.kind, url: g.location ? String(g.location.href) : null,
-    helpers: Object.keys(specs).map((name) => {
-      const h = specs[name] || {}; const row = /** @type {any} */ ({ name, sig: h.sig || name, doc: h.doc || '' });
-      if (names.indexOf(name) < 0) row.check = { ok: false, error: 'not installed' };
-      else if (h.check) {
-        try { const v = evalIn(h.check); row.check = v == null ? { ok: false, error: h.check + ' → ' + v } : { ok: true, value: show(v) }; }
-        catch (e) { row.check = { ok: false, error: (e && e.message) || String(e) }; }
-      }
-      return row;
-    }),
+  ctx.help = () => ({
+    url: g.location ? String(g.location.href) : null,
     builtins: ['$(selector)', '$$(selector)', 'rect(elOrSelector)', 'sleep(ms)', 'until(cond, timeoutMs, intervalMs)', 'help()'],
-    ...(errors.length ? { errors } : {}),
   });
-  ctx.help = card;
-  g.__copseTop = { kind: spec && spec.kind, key: spec && spec.key, ctx, names, errors, card };
-  return { kind: spec && spec.kind, helpers: names, errors };
+  g.__copseTop = { ctx };
 }

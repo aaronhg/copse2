@@ -1,19 +1,29 @@
 // The ways copse2 has been broken, or could be, without anything else noticing. checks/mutants.mjs applies each one to
 // a copy and expects the check in `by` to go red. Adding a check? Add the mistake it is for here, first.
-//   { name, file, find → replace | append, by: [test files] or a node command, says?: text the failure must contain,
+//   { name, file, find → replace | append, by: the command that must go red, says?: text the failure must contain,
 //     survives?: why nothing catches it yet — a known gap, listed in every report }
-const REACH = { file: 'src/cocos/reachable.js', by: ['test/scene-index.test.js', 'test/reachable.test.js', 'test/cost.test.js'] };
-const DRIVER = { file: 'src/drivers/puppeteer.js', by: ['test/driver.test.js', 'test/settle.test.js', 'test/late.test.js', 'test/cost.test.js'] };
-const CORE = { file: 'src/core/index.js', by: ['test/scene-index.test.js', 'test/core.test.js', 'test/selectors.test.js'] };
-const REC = { file: 'src/cocos/tree-record.js', by: ['test/scene-index.test.js', 'test/tree-record.test.js'] };
-const RT = { file: 'src/cocos/runtime.js', by: ['test/scene-index.test.js', 'test/until.test.js', 'test/probe.test.js'] };
-const REF = { file: 'src/core/refpath.js', by: ['test/scene-index.test.js', 'test/core.test.js'] };
-const PRESS = { file: 'src/pixi/press.js', by: ['test/pixi-press.test.js'] };
-const PIXI = { by: ['test/pixi.test.js', 'test/pixi-press.test.js'] };
-const TRACE = { file: 'src/core/bridge.js', by: ['test/patch-trace.test.js'] };
-const LINT = ['node_modules/eslint/bin/eslint.js', 'src'];
-const DEID = ['checks/deid.mjs'];
-const SAYS = ['test/consistency.test.js'];
+// Without `by` the whole suite is asked: that is how a new entry starts, and it must say SURVIVED.
+export const LINK = ['node_modules'];   // git-ignored, but the checks need it. No dist/: a test that needs a build builds it
+export const ALL = 'npm test --silent';
+const T = (...files) => `node --import ./checks/no-chrome.mjs --test --test-force-exit ${files.map((f) => `test/${f}.test.js`).join(' ')}`;
+const REACH = { file: 'src/cocos/reachable.js', by: T('scene-index', 'reachable', 'cost') };
+const DRIVER = { file: 'src/drivers/puppeteer.js', by: T('driver', 'settle', 'late', 'cost') };
+const CORE = { file: 'src/core/index.js', by: T('scene-index', 'core', 'selectors') };
+const REC = { file: 'src/cocos/tree-record.js', by: T('scene-index', 'tree-record') };
+const RT = { file: 'src/cocos/runtime.js', by: T('scene-index', 'until', 'probe') };
+const REF = { file: 'src/core/refpath.js', by: T('scene-index', 'core') };
+const PRESS = { file: 'src/pixi/press.js', by: T('pixi-press') };
+const PIXI = { by: T('pixi', 'pixi-press') };
+const TRACE = { file: 'src/core/bridge.js', by: T('patch-trace') };
+const LINT = 'node node_modules/eslint/bin/eslint.js src';
+const DEID = 'node checks/deid.mjs';
+const SAYS = T('consistency');
+const CLI = { file: 'src/cli.js', by: T('cli') };
+const SCRIPT = { file: 'src/script.js', by: T('script') };
+const INPUT = { file: 'src/drivers/puppeteer.js', by: T('driver-input') };
+const PROMISE = { file: 'src/drivers/puppeteer.js', by: T('driver-promises') };
+const MCP = { file: 'src/mcp/server.js', by: T('mcp-stdio') };
+const TOOL = { file: 'src/mcp/tools.js', by: T('driver-promises') };
 
 export const MUTANTS = [
   // ---- src: answers, waits and cost
@@ -54,9 +64,9 @@ export const MUTANTS = [
   { name: 'enter acts before the tab has settled', ...DRIVER, find: 'const look = Date.now() < settledAt;', replace: 'const look = false;' },
   { name: 'a real input acts before the tab has settled', ...DRIVER, find: 'if (cameFront) await sleepUntil(settledAt);', replace: '' },
   { name: 'eval on a page that reloaded itself', ...DRIVER, find: "if (holderKey === '__copse' && !window.__copse) throw", replace: 'if (false) throw' },
-  { name: 'topKind never re-asked after nav', ...DRIVER, find: '|| topKindNav !== lastNavAt', replace: '' },
+  { name: 'outer page: runs without its builtins after a navigation', ...DRIVER, find: 'if (needTop && !window.__copseTop) return { staleTop: true };', replace: '' },
   { name: 'reload reachability', ...DRIVER, find: 'interactive({ reachability: false })', replace: 'interactive()' },
-  { name: 'install wait dropped', ...DRIVER, find: 'if (!up && installMs > 0)', replace: 'if (false)' },
+  { name: 'install wait dropped', ...DRIVER, find: 'if (!up) { await frame.waitForFunction', replace: 'if (false) { await frame.waitForFunction' },
   { name: 'reload settle 8s→100ms', ...DRIVER, find: 'Date.now() - t0 < 8000;', replace: 'Date.now() - t0 < 100;' },
   { name: 'activate settle removed', ...DRIVER, find: 'await sleep(600); adv = await advancing();', replace: 'adv = await advancing();' },
 
@@ -105,36 +115,124 @@ export const MUTANTS = [
   { name: 'package: an export nothing builds', file: 'package.json', find: '"./dist/copse.inject.pixi.js"', replace: '"./dist/copse.inject.pixijs.js"', by: SAYS },
 
   { name: 'selector: the engine prefix is taken for the class', ...CORE, find: "ns ? ns[0].length : 0", replace: "0" },
-  { name: 'selector: sp. is not a namespace', ...CORE, find: "(?:cc|sp|dragonBones)", replace: "(?:cc|dragonBones)" },
+  { name: 'selector: sp. is not a namespace', ...CORE, find: "(?:cc|sp|dragonBones)\\.(?=", replace: "(?:cc|dragonBones)\\.(?=" },
 
   { name: 'get: a path into a member is ok without a value', ...CORE, find: "(rt.dottedMembers ? /\\[/ : /[.[]/).test(member)", replace: "false" },
 
   // ---- buttons without cc.Button
-  { name: 'touch button: a scroll area or mask counts as one', file: 'src/cocos/runtime.js', find: 'return !!K && ci.target instanceof K;', replace: 'return false;', by: ['test/touchable.test.js'] },
-  { name: 'touch button: following a drag counts as one', file: 'src/cocos/runtime.js', find: "PRESS_EVENTS.has(type) &&", replace: '', by: ['test/touchable.test.js'] },
-  { name: 'find: the first touch node beats a cc.Button', file: 'src/cocos/runtime.js', find: 'if (rt.touchable(n)) others.push({ n, ref }); return false;', replace: 'if (rt.touchable(n) && isReachable(n)) { hit = { ref, interactable: true }; return true; } return false;', by: ['test/touchable.test.js'] },
-  { name: 'press: a made-up click on a touch node', file: 'src/core/index.js', find: '!!btn && code.some(', replace: 'code.some(', by: ['test/touchable.test.js'] },
-  { name: 'find: takes the neighbour of a Button that is not ready', file: 'src/cocos/runtime.js', find: '>= 0 && !!rt.asButton(n))', replace: '>= 0 && false)', by: ['test/touchable.test.js'] },
-  { name: 'find: a hidden Button holds up what is on screen', file: 'src/cocos/runtime.js', find: '>= 0 && !!rt.asButton(n))', replace: '>= 0 && !!rt.asButton(n), { includeInactive: true })', by: ['test/touchable.test.js'] },
-  { name: 'install by hand is overwritten', file: 'src/cocos/inject-probe.js', find: 'chosen || tryInstall()', replace: 'tryInstall()', by: ['test/touchable.test.js'] },
+  { name: 'touch button: a scroll area or mask counts as one', file: 'src/cocos/runtime.js', find: 'return !!K && ci.target instanceof K;', replace: 'return false;', by: T('touchable') },
+  { name: 'touch button: following a drag counts as one', file: 'src/cocos/runtime.js', find: "PRESS_EVENTS.has(type) &&", replace: '', by: T('touchable') },
+  { name: 'find: the first touch node beats a cc.Button', file: 'src/cocos/runtime.js', find: 'if (rt.touchable(n)) others.push({ n, ref }); return false;', replace: 'if (rt.touchable(n) && isReachable(n)) { hit = { ref, interactable: true }; return true; } return false;', by: T('touchable') },
+  { name: 'press: a made-up click on a touch node', file: 'src/core/index.js', find: '!!btn && code.some(', replace: 'code.some(', by: T('touchable') },
+  { name: 'find: takes the neighbour of a Button that is not ready', file: 'src/cocos/runtime.js', find: '>= 0 && !!rt.asButton(n))', replace: '>= 0 && false)', by: T('touchable') },
+  { name: 'find: a hidden Button holds up what is on screen', file: 'src/cocos/runtime.js', find: '>= 0 && !!rt.asButton(n))', replace: '>= 0 && !!rt.asButton(n), { includeInactive: true })', by: T('touchable') },
+  { name: 'install by hand is overwritten', file: 'src/cocos/inject-probe.js', find: 'chosen || tryInstall()', replace: 'tryInstall()', by: T('touchable') },
   { name: 'patch: bookkeeping goes through the patch', ...TRACE, find: 'if (quietly) return orig.apply(this, args);', replace: '' },
   { name: 'patch: an inherited setter keeps the patch', ...TRACE, find: 'const putBack = hadOwn || !Object.prototype.hasOwnProperty.call(tgt, member);', replace: 'const putBack = hadOwn;' },
-  { name: 'touch button: the switch of the game is ignored', file: 'src/cocos/runtime.js', find: 'return c.interactable === false;', replace: 'return false;', by: ['test/touchable.test.js'] },
-  { name: 'getComponent: no registered name', file: 'src/cocos/runtime.js', find: '(!cc[bare] && bare === type &&', replace: '(false &&', by: ['test/touchable.test.js'] },
+  { name: 'touch button: the switch of the game is ignored', file: 'src/cocos/runtime.js', find: 'return c.interactable === false;', replace: 'return false;', by: T('touchable') },
+  { name: 'getComponent: no registered name', file: 'src/cocos/runtime.js', find: '(!cc[bare] && bare === type &&', replace: '(false &&', by: T('touchable') },
   { name: 'patch: one name for two objects', ...TRACE, find: 'for (let i = 2; !same(name); i++)', replace: 'for (let i = 2; false; i++)' },
   { name: 'patch: stacks under another spelling', ...TRACE, find: 'if (p.target === tgt && p.member === member) restore(k);', replace: ';' },
-  { name: 'facts: an unreadable selector is silent', file: 'src/harness.js', find: "['threw', 'bad-selector']", replace: "['threw']", by: ['test/harness.test.js'] },
+  { name: 'facts: an unreadable selector is silent', file: 'src/harness.js', find: "['threw', 'bad-selector']", replace: "['threw']", by: T('harness') },
+
+  // ---- the verdict: what CI and an agent act on without looking
+  { name: 'cli run: a failing script exits 0', ...CLI, find: 'process.exitCode = r.pass ? 0 : 1;', replace: 'process.exitCode = 0;' },
+  { name: 'cli run: a failing suite exits 0', ...CLI, find: 'process.exitCode = agg.pass ? 0 : 1;', replace: 'process.exitCode = 0;' },
+  { name: 'cli run: only the first of a directory', ...CLI, find: 'for (const f of files) scripts.push(', replace: 'for (const f of files.slice(0, 1)) scripts.push(' },
+  { name: 'cli run: no report', ...CLI, find: 'writeFileSync(junitPath, toJUnit(agg.suites));', replace: 'void writeFileSync;' },
+  { name: 'cli run: the browser stays open', ...CLI, find: "agg.pass ? 0 : 1;\n    }\n  } finally { await cp.close(); }", replace: 'agg.pass ? 0 : 1;\n    }\n  } finally { /* */ }' },
+  { name: 'cli eval: ok:false exits 0', ...CLI, find: 'process.exitCode = (r && r.ok === false) ? 1 : 0;', replace: 'process.exitCode = 0;' },
+  { name: 'cli doctor: no game exits 0', ...CLI, find: 'process.exitCode = booted ? 0 : 1;', replace: 'process.exitCode = 0;' },
+  { name: 'cli doctor: taps the gate', ...CLI, find: '...connectOpts, enter: false, engine', replace: '...connectOpts, engine' },
+  { name: 'cli scan: taps the gate', ...CLI, find: 'enter: connectOpts.enter ?? false }', replace: 'enter: connectOpts.enter ?? true }' },
+  { name: 'cli profiles: an error exits 0', ...CLI, find: 'process.exitCode = rows.some((r) => r.errors.length) ? 1 : 0;', replace: 'process.exitCode = 0;' },
+  { name: 'cli: --no-enter ignored', ...CLI, find: "enter: has('--no-enter') ? false : undefined,", replace: "enter: has('--no-enter') ? undefined : undefined," },
+  { name: 'cli: eval --timeout ignored', ...CLI, find: "...(flag('--timeout') ? { timeout: flag('--timeout') } : {}), ", replace: "...(flag('--timeout') ? {} : {}), " },
+  { name: 'cli: run --viewport ignored', ...CLI, find: '    if (VIEWPORT) await cp.viewport(VIEWPORT);\n', replace: '' },
+  { name: 'cli: --button ignored', ...CLI, find: "...(flag('--button') ? { button: flag('--button') } : {})", replace: "...(flag('--button') ? {} : {})" },
+  { name: 'script: runs on a game nobody entered', ...SCRIPT, find: "!['timeout', 'error'].includes(e.status)", replace: 'true' },
+  { name: 'script: an error during a sleep is nobody\'s', ...SCRIPT, find: 'const errors = [...own, ...late];', replace: 'const errors = own;' },
+  { name: 'script: boot errors count for the first step', ...SCRIPT, find: '  await news();   // what', replace: '  // what' },
+  { name: 'script: a failed reload ends the suite', ...SCRIPT, find: "catch (e) { stop = refused(script, 'reload-failed', e instanceof Error ? e.message : String(e)); }", replace: 'catch (e) { throw e; }' },
+  { name: 'profile: a broken recipe is no recipe', file: 'src/core/profile.js', by: T('profile', 'driver-promises'), find: 'if (st.enterBad) return { badEnter: st.enterBad };', replace: 'if (st.enterBad) return { noEnter: true };' },
+  { name: 'driver: a broken recipe is waited out', ...PROMISE, find: "if (r && r.badEnter) { lastEnter = { status: 'error', error: r.badEnter }; break; }", replace: "if (r && r.badEnter) { lastEnter = { status: 'no-enter' }; break; }" },
+
+  // ---- what a caller can't see is wrong: another tab, another place, an op that ran twice
+  { name: 'driver: uncaught throws are not collected', ...PROMISE, find: "page.on('pageerror', (e) =>", replace: "page.on('pageerror-', (e) =>" },
+  { name: 'driver: a rejected await is ok', ...PROMISE, find: 'r.then(wrap, (e) => ({ ok: false,', replace: 'r.then(wrap, (e) => ({ ok: true,' },
+  { name: 'driver: a call given up on is sent later', ...PROMISE, find: 'if (abandoned) throw lateAbort();\n        try {', replace: 'try {' },
+  { name: 'driver: a lost after-state fails the press', ...PROMISE, find: "if (r && typeof r === 'object') r.observation = {", replace: "throw e; if (r && typeof r === 'object') r.observation = {" },
+  { name: 'driver: two tabs match, the first is taken', ...PROMISE, find: 'if (cand.length > 1 && opts.pick == null) {', replace: 'if (false) {' },
+  { name: 'driver: pick ignored', ...PROMISE, find: 'const chosen = cand[opts.pick || 0];', replace: 'const chosen = cand[0];' },
+  { name: 'driver: a click off the page is ok', ...INPUT, find: '    throw err(`copse2: the target is outside', replace: '    return pt; throw err(`copse2: the target is outside' },
+  { name: 'driver: the offset of the iframe is left out', ...INPUT, find: 'm.rect.x + m.rect.w / 2 + off.x', replace: 'm.rect.x + m.rect.w / 2' },
+  { name: 'driver: viewport reset does nothing', ...INPUT, find: "if (o.reset) await ses.send('Emulation.clearDeviceMetricsOverride');", replace: "if (o.reset) await ses.send('Emulation.noop');" },
+
+  { name: 'script: runs without a game', ...SCRIPT, find: "if (driver.installed === false && driver.mode !== 'web')", replace: 'if (false)' },
+
+  // ---- found by an agent that broke copse2 without reading this list
+  { name: 'press: a tap on top of the click', file: 'src/core/index.js', by: T('geom'), find: 'if (fired === 0 && !droveClick && typeof', replace: 'if (fired === 0 && typeof' },
+  { name: 'script: the last step decides', ...SCRIPT, find: '    if (!rec.ok) {\n      out.pass = false;', replace: '    out.pass = rec.ok;\n    if (!rec.ok) {' },
+  { name: 'script: "" passes for 0', ...SCRIPT, find: 'return expected === actual ?', replace: 'return expected == actual ?' },
+  { name: 'script: the filter of the script beats the one of the step', ...SCRIPT, find: 'step.ignoreErrors ?? (script && script.ignoreErrors)', replace: 'script.ignoreErrors ?? step.ignoreErrors' },
+  { name: 'eval: an expression that throws a SyntaxError runs twice', ...PROMISE, find: "if (!/\\bawait\\b/.test(code)) return run(code);", replace: "if (!/\\bawait\\b/.test(code)) { try { return run(code); } catch (e) { if (!(e instanceof SyntaxError)) throw e; } }" },
+  { name: 'eval: lost on its second try, "retry"', ...PROMISE, find: 'if (sent && isDetached(e2)) throw lostInFlight();', replace: '' },
+  { name: 'call: the arguments arrive as one list', ...PROMISE, find: 'ev(([s, a]) => window.__copse.call(s, ...a), [sel, a])', replace: 'ev(([s, a]) => window.__copse.call(s, a), [sel, a])' },
+  { name: 'logs: `since` is a place in the ring', ...PROMISE, find: 'o.since > 0 ? buf.filter((l) => l.i >= o.since) :', replace: '' },
+  { name: 'logs: tail before the level', ...PROMISE, find: '  if (o.level) { const levels', replace: '  if (o.tail) out = out.slice(-o.tail);\n  if (o.level) { const levels' },
+  { name: 'mcp connect: still attached from last time', ...TOOL, find: 'const opts = { ...state.connectOpts };', replace: 'const opts = state.connectOpts;' },
+  { name: 'cli input: the frame is dropped', ...CLI, find: "if (flag('--frame')) tgt.frame = flag('--frame');", replace: '' },
+  { name: 'cli eval: the frame is dropped', ...CLI, find: "...(flag('--frame') ? { frame: flag('--frame') } : {})", replace: '' },
+  { name: 'input: the mouse is not moved there', ...INPUT, find: '        await page.mouse.move(pt.x, pt.y);\n', replace: '' },
+  { name: 'input: the touch lands at y,x', ...INPUT, find: 'touchStart(pt.x, pt.y)', replace: 'touchStart(pt.y, pt.x)' },
+  { name: 'input: a double click is one click', ...INPUT, find: 'mouse.down({ button: btn, clickCount: o.clickCount || 1 })', replace: 'mouse.down({ button: btn, clickCount: 1 })' },
+  { name: 'input: a long touch is short', ...INPUT, find: 'touchStart(pt.x, pt.y);\n        if (hold) await sleep(hold);', replace: 'touchStart(pt.x, pt.y);' },
+  { name: 'input: a long click is short', ...INPUT, find: 'clickCount: o.clickCount || 1 });\n        if (hold) await sleep(hold);', replace: 'clickCount: o.clickCount || 1 });' },
+  { name: 'input: keys go to the page, not the game', ...INPUT, find: ' c.focus(); } return true;', replace: ' } return true;' },
+  { name: 'press: an uncaught throw is not on it', ...INPUT, find: "    if (r && typeof r === 'object') {\n      const errs = logWin.filter((l) => l.level === 'error' || l.level === 'pageerror');", replace: "    if (r && typeof r === 'object') {\n      const errs = logWin.filter((l) => l.level === 'error');" },
+  { name: 'input: an uncaught throw is not on it', ...INPUT, find: "finally { logWindows.delete(logWin); }\n    const errs = logWin.filter((l) => l.level === 'error' || l.level === 'pageerror');", replace: "finally { logWindows.delete(logWin); }\n    const errs = logWin.filter((l) => l.level === 'error');" },
+  { name: 'press: looks away too soon', ...INPUT, find: 'maxMs: 3000, interval: 150,', replace: 'maxMs: 3000, interval: 20,' },
+  { name: 'screenshot: the place of the iframe is left out', ...INPUT, find: 'clip = { x: r.x + foff.x, y: r.y + foff.y,', replace: 'clip = { x: r.x, y: r.y,' },
+  { name: 'driver: a method without a time limit', ...INPUT, find: 'const now = await boundedPage(page.mainFrame().evaluate(() => ({ width: innerWidth, height: innerHeight, scale: devicePixelRatio })))', replace: 'const now = await (page.mainFrame().evaluate(() => ({ width: innerWidth, height: innerHeight, scale: devicePixelRatio })))' },
+  { name: 'cocos: the canvas is taken to sit at 0,0', file: 'src/cocos/runtime.js', by: T('geom'), find: 'left: bcr ? bcr.left : 0, top: bcr ? bcr.top : 0,', replace: 'left: 0, top: 0,' },
+  { name: 'pixi press: the resolution is left out', file: 'src/pixi/press.js', by: T('pixi-press'), find: 'const res = events.resolution ?? 1;', replace: 'const res = 1;' },
+  { name: 'pixi: the splash is taken for the game', file: 'src/pixi/runtime.js', by: T('pixi-press'), find: 'store.app = app; store', replace: 'store.app ??= app; store' },
+  { name: 'pixi reachable: sure about a tree that was not drawn', file: 'src/pixi/reachable.js', by: T('pixi-press'), find: 'if (app.renderer.lastObjectRendered && app.renderer.lastObjectRendered !== stage)', replace: 'if (false)' },
+  { name: 'profile: Facade.getInstance() is let through', file: 'src/core/profile.js', by: T('profile'), find: 'if (/\\bFacade\\s*\\.', replace: 'if (false && /\\bFacade\\s*\\.' },
+  { name: 'an error code the docs do not have', file: 'docs/MCP.md', by: T('consistency'), find: '`reconnecting` · ', replace: '' },
+  { name: 'a runtime dependency', file: 'package.json', by: T('consistency'), find: '"devDependencies": {', replace: '"dependencies": { "left-pad": "1" },\n  "devDependencies": {' },
+
+  { name: 'cli run: a plain web page is taken for a page without a game', file: 'src/script.js', by: T('cli'), find: "driver.mode !== 'web'", replace: "driver.engine !== 'none'" },
+  { name: 'cli: ended by a signal, the tab stays', ...CLI, find: 'try { await undo(); } catch', replace: 'try { /* */ } catch' },
+  { name: 'driver: nobody can end it while it connects', ...PROMISE, by: T('cli'), find: 'if (opts.onOpen) opts.onOpen(giveBack);', replace: '' },
+
+  // ---- the MCP server as a process
+  { name: 'mcp run_script: a game nobody entered is not mentioned', ...TOOL, by: T('misuse'), find: "['timeout', 'error'].includes(e.status) ? { enter: e }", replace: 'false ? { enter: e }' },
+  { name: 'mcp: a call that may have happened looks safe to repeat', file: 'src/script.js', by: T('misuse'), find: "e.recoverable && e.code !== 'interrupted'", replace: 'e.recoverable' },
+  { name: 'mcp: a signal leaves the browser', ...MCP, find: "try { await undo(); } catch", replace: "try { /* */ } catch" },
+  { name: 'mcp: calls overlap', ...MCP, find: '    chain = chain\n', replace: '    chain = Promise.resolve()\n' },
+  { name: 'mcp: a print lands in the protocol', ...MCP, find: 'console.log = console.info = console.debug =', replace: 'console.info = console.debug =' },
+  { name: 'mcp: the browser outlives the client', ...MCP, find: 'if (state.cp) await state.cp.close(); }', replace: '}' },
+  { name: 'mcp: the client leaves while the game opens', ...MCP, find: 'try { await state.opening; if', replace: 'try { if' },
+  { name: 'mcp: the handshake waits for the game', ...MCP, find: '    state.opening = /** @type {any} */', replace: '    await /** @type {any} */' },
+  { name: 'mcp: a tool does not wait for the game that is opening', ...MCP, find: "if (state.opening && name !== 'list_tabs') await state.opening;", replace: '' },
+  { name: 'mcp: a missing argument is evaluated', ...MCP, by: T('misuse'), find: 'if (missing.length)', replace: 'if (false)' },
+  { name: 'mcp connect: the old browser stays open', ...TOOL, find: 'if (state.cp) { try { await state.cp.close(); } catch { /* ignore */ } state.cp = null; }\n', replace: 'state.cp = null;\n' },
+  { name: 'mcp connect: the old recording goes on', ...TOOL, find: 'state.history = []; // a new', replace: '// a new' },
+  { name: 'mcp connect: attach is dropped', ...TOOL, find: 'if (a.attach) { opts.attach = true;', replace: 'if (a.attach) {' },
+  { name: 'mcp connect: enter:false is dropped', ...TOOL, find: 'if (a.enter === false) opts.enter = false;', replace: 'if (a.enter === false) opts.enter = true;' },
+  { name: 'mcp connect: nothing installed is ok', ...TOOL, find: 'ok: false, url: at(), attached: !!opts.attach, installed: false,', replace: 'ok: true, url: at(), attached: !!opts.attach, installed: false,' },
 
   // ---- copse2 must not harm what it looks at
-  { name: 'probe: loads the engine itself while the page is loading', file: 'src/drivers/puppeteer.js', find: "System.get ? System.get(System.resolve('cc')) : !(cc && cc.director) && document.readyState === 'complete' ? await", replace: "true ? await", by: ['test/probe-harmless.test.js'] },
-  { name: 'probe: imports before the page is complete', file: 'src/drivers/puppeteer.js', find: "document.readyState === 'complete' ? await", replace: "true ? await", by: ['test/probe-harmless.test.js'] },
-  { name: 'probe: takes the legacy cc that is on window', file: 'src/drivers/puppeteer.js', find: "if (whole && whole.director) cc = whole;", replace: "if (whole && whole.director && !cc) cc = whole;", by: ['test/probe-harmless.test.js'] },
-  { name: "close: quits the user's Chrome", file: 'src/drivers/puppeteer.js', find: "if (!remote) return browser.close();", replace: "if (!opts.attach) return browser.close();", by: ['test/close.test.js'] },
+  { name: 'probe: loads the engine itself while the page is loading', file: 'src/drivers/puppeteer.js', find: "System.get ? System.get(System.resolve('cc')) : !(cc && cc.director) && document.readyState === 'complete' ? await", replace: "true ? await", by: T('probe-harmless') },
+  { name: 'probe: imports before the page is complete', file: 'src/drivers/puppeteer.js', find: "document.readyState === 'complete' ? await", replace: "true ? await", by: T('probe-harmless') },
+  { name: 'probe: takes the legacy cc that is on window', file: 'src/drivers/puppeteer.js', find: "if (whole && whole.director) cc = whole;", replace: "if (whole && whole.director && !cc) cc = whole;", by: T('probe-harmless') },
+  { name: "close: quits the user's Chrome", file: 'src/drivers/puppeteer.js', find: "if (!remote) return browser.close();", replace: "if (!opts.attach) return browser.close();", by: T('close') },
 
   // ---- calls that can't mean what was written
-  { name: 'connect: options in the url\'s place start a browser', file: 'src/drivers/puppeteer.js', find: "if (url != null && typeof url !== 'string') throw", replace: "if (false) throw", by: ['test/misuse.test.js'] },
-  { name: 'mcp: an unknown argument is dropped in silence', file: 'src/mcp/server.js', find: 'if (extra.length)', replace: 'if (false)', by: ['test/misuse.test.js'] },
-  { name: 'guard: tests may start a browser again', file: 'checks/no-chrome.mjs', find: "new Set([basename(process.execPath)", replace: "new Set(['ls', basename(process.execPath)", by: ['test/no-chrome.test.js'] },
+  { name: 'connect: options in the url\'s place start a browser', file: 'src/drivers/puppeteer.js', find: "if (url != null && typeof url !== 'string') throw", replace: "if (false) throw", by: T('misuse') },
+  { name: 'mcp: an unknown argument is dropped in silence', file: 'src/mcp/server.js', find: 'if (extra.length)', replace: 'if (false)', by: T('misuse') },
+  { name: 'guard: tests may start a browser again', file: 'checks/no-chrome.mjs', find: "new Set([basename(process.execPath)", replace: "new Set(['ls', basename(process.execPath)", by: T('no-chrome') },
 
   // ---- leaks, by shape (spelled in two halves, or this file would be the leak)
   { name: 'de-id: a home directory', file: 'docs/INJECT.md', append: 'cp /Us' + 'ers/somebody/game/dist .', by: DEID, says: 'home directory path' },

@@ -175,22 +175,14 @@ export function resolve(root, rt, path) {
  * overlap / on-screen are NOT checked (see README "What it can't test"); pass `reachableGate:true` to refuse
  * a press to a button that's a confident `reachable:false` (covered) — the same reachability signal
  * `execute` surfaces as a fact (and arbor's loop vetoes on).
- * @param {any} root @param {Runtime} rt @param {string} path @param {{force?:boolean, reachableGate?:boolean}} [opts]
+ * @param {any} root @param {Runtime} rt @param {string} path @param {{force?:boolean}} [opts]
  */
-export function press(root, rt, path, { force = false, reachableGate = false } = {}) {
+export function press(root, rt, path, { force = false } = {}) {
   const node = resolve(root, rt, path);
   if (!node) return { ok: false, ref: path, reason: 'not-found' };
   const btn = rt.asButton(node);
   if (!btn && !(rt.touchable && rt.touchable(node))) return { ok: false, ref: path, reason: 'not-a-button' };
   if (!force && !(btn ? rt.isInteractable(btn) : !rt.touchEnabled || rt.touchEnabled(node))) return { ok: false, ref: path, reason: 'disabled' };
-  // OPT-IN reachability gate — the same reachability signal `execute` reports as a fact, here on the bare
-  // primitive (so MCP/CLI `press` can refuse driving a button a player can't reach: covered / off-screen). OFF by
-  // default, because copse2's whole point is to drive the handler LOGIC regardless of reachability (`force`
-  // also skips it). Gates only on a confident `reachable:false` (names blockedBy); 'unsure' is not a refusal.
-  if (reachableGate && !force && rt.reachable) {
-    const r = rt.reachable(node);
-    if (r.reachable === false) return { ok: false, ref: path, reason: 'unreachable', blockedBy: r.blockedBy ?? null };
-  }
   const fired = btn ? rt.fireClickHandlers(btn) : 0;
   const code = (rt.codeHandlers ? rt.codeHandlers(node) : null) || [];
   const droveClick = !!btn && code.some((h) => h.type === 'click'); // a real user on('click') that emitClick will reach

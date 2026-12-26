@@ -7,7 +7,7 @@ comes from the profile's helpers ([PROFILES.md](PROFILES.md)), so a script reads
 
 ```jsonc
 {
-  "name": "one-round",
+  "name": "one-round",               // the comments are for this page: a script is plain JSON
   "continueOnFail": false,          // default false: a failed step stops the run
                                     // (later steps depend on earlier state)
   "steps": [
@@ -31,8 +31,8 @@ comes from the profile's helpers ([PROFILES.md](PROFILES.md)), so a script reads
   - `sleep` (`ms`) is handled by the runner itself;
   - `logs` (`since`);
   - `screenshot` (`opts`, passed through);
-  - `input.click` / `input.touch` (`at` | `css` + `frame` | `node`, plus `holdMs`, and `button` for click), `input.key` (`key`, `holdMs`): real browser input, recorded from the `input_*` tools;
-  - `viewport` (`width`, `height` | `reset: true`).
+  - `input.click` / `input.touch` (`at` | `css` + `frame` | `node`, plus `holdMs`, and `button`, `clickCount` for click), `input.key` (`key`, `holdMs`): real browser input, recorded from the `input_*` tools;
+  - `viewport` (`width`, `height`, `scale`, `mobile` | `reset: true`).
 
   Anything else fails as `unknown-op`.
 - **`timeout`** raises the driver's 60s op deadline for that eval. A long `await until(...)` frozen out of a session needs it, or it fails on replay.
@@ -41,7 +41,7 @@ comes from the profile's helpers ([PROFILES.md](PROFILES.md)), so a script reads
 
 ### The errors gate
 
-The driver collects every console error and uncaught throw logged **during** an eval and puts them on its result as `errors: [{level, text, stack?}]`. A step whose result carries `errors` fails even when `expect` matched, so a handler that threw is never a silent pass.
+The driver collects every console error and uncaught throw logged **during** an eval and puts them on its result as `errors: [{level, text, stack?}]`. A step whose result carries `errors` fails even when `expect` matched, so a handler that threw is never a silent pass. An error logged while no eval was running, in a `sleep` or a screenshot, counts for the step it was logged in and is on the step itself (`steps[i].errors`). What the game logged before the script began does not count.
 
 Two ways to opt out entirely:
 
@@ -69,7 +69,8 @@ A mismatch reports its path: `{ path: "value", expected: …, actual: … }`.
 
 ## Result
 
-`{pass, name, failedAt?, steps:[{step, ok, ms, mismatch?: {path, expected, actual}, gate?: 'errors', result?}]}`. A driver error keeps
+`{pass, name, failedAt?, steps:[{step, ok, ms, mismatch?: {path, expected, actual}, gate?: 'errors', errors?, result?}]}`. A script
+that was not started has `steps: []`, an `error`, and a `reason`: `not-entered` (the enter recipe timed out or is broken, or there is no engine on the page) or `reload-failed`. A driver error keeps
 its class in `result.recoverable` and `result.code`: `init-pending` is not the same failure as a wrong expression.
 
 ## Peeking at values on a green run — `capture`
@@ -96,4 +97,5 @@ A failing step always carries its full `result`. For a **passing** step:
 | CLI | `copse2 run <url> <script.json>` (or `--attach`) prints the result JSON and exits `pass ? 0 : 1`. `copse2 run <url> <dir> [--junit out.xml]` runs every `*.json` as a suite and reloads between scripts (`--no-reset` to skip the reload) |
 | library | `import { runScript, subsetMatch } from 'copse2'` for CI without MCP |
 
-`connect`, and the suite runner's reload, both run the profile's enter recipe. Every script therefore starts from an entered game, with or without ClickToPlay.
+`connect`, and the suite runner's reload, both run the profile's enter recipe. With `copse2 run`, a script whose game was not entered fails without running;
+`--no-enter` leaves the recipe out. `run_script` runs it all the same and adds `enter`, since you may have got the game going by hand.

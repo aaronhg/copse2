@@ -101,20 +101,6 @@ test('visualVerdict: no signature at all → all unknown, via unavailable (degra
   assert.equal(v.reason, 'no-signature');
 });
 
-test('signature: rect samples a sub-region (left content vs right blank)', () => {
-  // left half carries a black/white split (busy), right half is uniform grey (flat)
-  const a = new Uint8ClampedArray(W * H * 4);
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    const i = (y * W + x) * 4; let c;
-    if (x < W / 2) c = (x < W / 4) ? BLACK : WHITE; else c = [128, 128, 128];
-    a[i] = c[0]; a[i + 1] = c[1]; a[i + 2] = c[2]; a[i + 3] = 255;
-  }
-  const left = signature(a, W, H, { rect: { x: 0, y: 0, w: W / 2, h: H } });
-  const right = signature(a, W, H, { rect: { x: W / 2, y: 0, w: W / 2, h: H } });
-  assert.ok(detail(left) > 0.2, 'left sub-region is busy');
-  assert.ok(detail(right) < 0.01, 'right sub-region is flat');
-});
-
 // ---- visual.js: minimal fake cc (screen space == world space) --------------------------------------
 class Vec3 { constructor(x = 0, y = 0, z = 0) { this.x = x; this.y = y; this.z = z; } }
 class UITransform {

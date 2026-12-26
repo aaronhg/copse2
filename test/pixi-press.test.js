@@ -6,7 +6,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildSync } from 'esbuild';
-import { install } from '../src/pixi/runtime.js';
+import { install, installInitHook } from '../src/pixi/runtime.js';
 import { connect } from '../src/drivers/puppeteer.js';
 import { makeFakeChrome, usePuppeteerFake } from './helpers/fake-chrome.mjs';
 
@@ -19,7 +19,7 @@ const node = (props, children = []) => {
 const box = (x, y, width, height) => ({ x, y, width, height });
 
 /** A button (listens to `click`, like the real ones measured), optionally under a cover; canvas shown at half size. */
-function game({ covered = false } = {}) {
+function game({ covered = false, resolution = 1 } = {}) {
   const button = node({ label: 'Buy', eventMode: 'static', _events: { click: {} }, box: box(100, 40, 60, 20) });
   const cover = node({ label: 'Shade', eventMode: 'static', _events: { pointerdown: {} }, box: box(0, 0, 400, 200) });
   const backdrop = node({ renderPipeId: 'tilingSprite', eventMode: 'static', box: box(0, 0, 400, 200) });   // static, nobody listens
@@ -41,8 +41,8 @@ function game({ covered = false } = {}) {
       if (e.type === 'pointerup' && hit && down && down.hit === hit && down.id === e.pointerId) hit.got.push('pointertap', ...(e.pointerType === 'mouse' ? ['click'] : []));
     },
   };
-  const app = { stage, canvas, renderer: { events: { resolution: 1, rootBoundary: boundary }, lastObjectRendered: stage } };
-  return { button, cover, phases, api: install(app, {}) };
+  const app = { stage, canvas, renderer: { events: { resolution, rootBoundary: boundary }, lastObjectRendered: stage } };
+  return { app, button, cover, phases, api: install(app, {}) };
 }
 
 globalThis.PointerEvent ??= /** @type {any} */ (class { constructor(type, init) { Object.assign(this, { type }, init); } });
@@ -85,4 +85,10 @@ test('pixi connect: the bundle is registered before the page is opened', async (
   const restore = await usePuppeteerFake(chrome);
   try { await assert.rejects(connect('http://game.test/', { engine: 'pixi', bundlePath }), /far enough/); } finally { restore(); }
   assert.deepEqual(order, ['bundle', 'goto']);
+});
+
+test('pixi: the tap lands right on a canvas of twice the pixels; the last app to start is the game; a tree that was not drawn is unsure', async () => {
+  const g = game({ resolution: 2 }); assert.deepEqual((await g.api.press('Buy')).at, { x: 140, y: 55 });
+  const page = /** @type {any} */ ({}), store = installInitHook(page); page.__PIXI_APP_INIT__('splash', '8'); page.__PIXI_APP_INIT__('game', '8'); assert.equal(store.app, 'game');
+  const other = game(); other.app.renderer.lastObjectRendered = /** @type {any} */ ({}); assert.equal(other.api.reachable('Buy').reachable, 'unsure');
 });

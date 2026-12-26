@@ -5,8 +5,8 @@ agent can carry a selector from one to the other. The grammar is **coir's** — 
 spec, with the full table and parsing rules, is
 [**coir/docs/EDITING.md §3 "Addressing model"**](https://github.com/aaronhg/coir/blob/main/docs/EDITING.md).
 This page documents only what's **copse2-specific**: the subset copse2's runtime parser
-implements, where it deliberately diverges, and what it adds. The contract here is pinned by
-`test/selectors.test.js` (so it can't silently drift from coir).
+implements, where it deliberately diverges, and what it adds. `test/selectors.test.js` pins this page;
+no test sees coir, so a change there has to be carried over by hand.
 
 ## Shared core
 

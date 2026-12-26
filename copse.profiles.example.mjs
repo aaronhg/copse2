@@ -9,9 +9,9 @@
 //   enter   — how a freshly loaded game reaches a playable state. One recipe covers games with and
 //             without an intro gate: a step whose `when` never holds simply never fires.
 //
-// Every field is a JS SOURCE STRING (or a closure-free function, which copse2 turns into its source):
-// it runs IN THE PAGE, where this module's variables don't exist. Inside it, the builtins (find, walk,
-// synthTap, sleep, until, hook, unhookAll, help) and the other helpers are bare names.
+// Every field is a JS SOURCE STRING: it runs IN THE PAGE, where this module's variables don't exist.
+// Inside it, the builtins (find, walk, synthTap, sleep, until, hook, unhookAll, help) and the other helpers
+// are bare names.
 //
 // Check without a browser:   copse2 profiles
 // See it on a live game:     copse2 help <url>      (or the `interface` field connect returns)
@@ -43,11 +43,10 @@ export default [
         impl: "() => model('Session') && model('Session').phase",   // helpers call each other by bare name
         check: 'phase()',
       },
-      // a closure-free function works too — copse2 sends its source text
       startButton: {
         sig: 'startButton()',
         doc: 'the title screen start button node, wherever the scene puts it (null when not shown)',
-        impl: () => walk((n) => n.name === 'StartButton' && n.activeInHierarchy), // eslint-disable-line no-undef
+        impl: "() => walk((n) => n.name === 'StartButton' && n.activeInHierarchy)",
       },
     },
 
@@ -55,15 +54,6 @@ export default [
     // to its frames). One-off instead? connect({ preboot }) / reload({ preboot }) / --preboot, nothing saved.
     preboot: {
       forceLang: { match: 'acme-game', src: "window.ACME_LANG = 'en';" },
-    },
-
-    // helpers for the OUTER page (the game sits in a cross-origin iframe and can't reach it): run with
-    // eval({ expr, frame: 'top' }); $ / $$ / rect / sleep / until are in scope there
-    top: {
-      helpers: {
-        dialogOk: { sig: 'dialogOk()', doc: "the container dialog's OK button", impl: "() => $('.acme-dialog .ok')", check: '$("body")' },
-        dialogOkAt: { sig: 'dialogOkAt()', doc: 'where a real click would land', impl: '() => rect(dialogOk())' },
-      },
     },
 
     enter: {

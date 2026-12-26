@@ -28,7 +28,9 @@
  * and hanging it on `capabilities` means a consumer already reading capabilities to branch on engine facts
  * gets the compatibility check for free.
  */
-export const CONTRACT_VERSION = 2;
+export const CONTRACT_VERSION = 3;
+// 3 (2026-12): gone from the driver: `tabs`, `engineResolved`, `reachable(ref, {visual})`, `anchors()` on Cocos;
+//   from the index: `foldKeyed`; a profile's `top.helpers`, and functions in place of source strings.
 // 2 (2026-12): `clickSurface` removed from this object and from the driver (the coverage join moved to
 //   arbor); the pm_* / framework / watch / hold / node / diff / listeners driver methods are gone; connect
 //   returns the profile card + enter result. A consumer written against 1 would read `clickSurface` as

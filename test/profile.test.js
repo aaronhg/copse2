@@ -1,11 +1,11 @@
 // Profiles + the eval context — tested in Node over a fake engine (no browser). Proves: the builtins,
 // profile selection by `detect`, helpers that call each other by bare name, the live-checked interface
 // card, the ENTER recipe on a game WITH and WITHOUT an intro gate (ClickToPlay), the offline source check,
-// function → source serialization, and the driver's eval wrap (child scope, completion value, await).
+// and the driver's eval wrap (child scope, completion value, await).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { makeContext, installProfiles, card, enterTick, enterBudget, checkProfileSources, describeProfile, evalIn, installTop } from '../src/core/profile.js';
-import { profileToInjectable, prebootSources, coercePreboot, resolveProfiles, fnSrc } from '../src/drivers/puppeteer.js';
+import { prebootSources, coercePreboot, resolveProfiles } from '../src/drivers/puppeteer.js';
 import { wrap } from '../src/core/wrap.js';
 import { makeSamplers } from '../src/core/sampler.js';
 import { mkdtempSync, writeFileSync } from 'node:fs';
@@ -237,24 +237,6 @@ test('checkProfileSources: compiles every source without running it; names what 
   assert.match(checkProfileSources({}).join('\n'), /non-empty string `kind`/);
 });
 
-test('profileToInjectable: closure-free functions become source; strings pass through; the result installs', () => {
-  const p = profileToInjectable({
-    kind: 'fn',
-    detect: () => true,
-    helpers: { twice: (x) => x * 2, plusOne: { impl: (x) => twice(x) + 1, check: () => plusOne(1) }, s: '() => "str"' }, // eslint-disable-line no-undef
-    enter: { done: () => true, steps: [{ name: 'n', when: () => false, do: () => 0 }] },
-  });
-  assert.equal(typeof p.detect, 'string');
-  assert.equal(typeof p.helpers.twice.impl, 'string');
-  assert.equal(p.helpers.s.impl, '() => "str"');
-  assert.deepEqual(checkProfileSources(p), []);
-  const { ctx, target } = fresh(mkNode('S'));
-  assert.equal(installProfiles(ctx, [JSON.parse(JSON.stringify(p))], target).active, 'fn', 'survives the JSON (CDP) boundary');
-  assert.equal(ctx.plusOne(4), 9);
-  assert.deepEqual(ctx.help().helpers.find((h) => h.name === 'plusOne').check, { ok: true, value: '3' });
-  assert.deepEqual(enterTick(ctx, target), { done: true });
-});
-
 // ---------- the in-page bridge + the driver's eval wrap ----------
 
 test('the cocos bridge exposes ctx / installProfiles / help / enterTick / enterBudget', () => {
@@ -370,17 +352,15 @@ test('sample in the eval context: expression strings see helpers; samplers outli
   installProfiles(ctx, [{ kind: 'k', helpers: { phase: { impl: '() => globalThis.__ph' } } }], target);
   globalThis.__ph = 'idle';
   try {
-    assert.equal(ctx.sample('ph', 'phase()', { every: 'pull' }).ok, true);   // a string → compiled with the context
-    globalThis.__ph = 'playing';
-    assert.deepEqual(ctx.sampled('ph', { consume: true }).rows.map((r) => r.v), ['playing']);
+    assert.equal(ctx.sample('ph', 'phase()').ok, true);   // a string → compiled with the context; the first sample is taken at once
+    assert.deepEqual(ctx.sampled('ph').rows.map((r) => r.v), ['idle']);
     // a rebuilt context on the same target (what a re-install does) still sees the sampler
     const ctx2 = makeContext({ rt, root: () => scene, target });
-    globalThis.__ph = 'idle';
-    assert.deepEqual(ctx2.sampled('ph', { consume: true }).rows.map((r) => r.v), ['idle']);
+    assert.deepEqual(ctx2.sampled('ph').rows.map((r) => r.v), ['idle']);
     assert.deepEqual(ctx2.unsample('ph'), { ok: true, stopped: ['ph'] });
     assert.equal(ctx.sampled('ph').ok, false);
     // a string startOn is a condition, compiled the same way
-    assert.equal(ctx.sample('c', '1', { every: 'pull', startOn: "phase() === 'playing'" }).state, 'armed');
+    assert.equal(ctx.sample('c', '1', { startOn: "phase() === 'playing'" }).state, 'armed');
     ctx.unsample();
   } finally { delete globalThis.__ph; }
   const names = ctx.help().builtins.map((b) => b.sig.split('(')[0]);
@@ -389,39 +369,23 @@ test('sample in the eval context: expression strings see helpers; samplers outli
   assert.match(r.errors.join('\n'), /sample: shadows a builtin/);
 });
 
-// ---------- the outer page: top helpers ----------
+// ---------- the outer page ----------
 
 
-test('installTop: helpers compiled with the DOM builtins in scope; live-checked card; reserved names refused', async () => {
-  const btn = { id: 'ok', textContent: 'OK', getBoundingClientRect: () => ({ x: 10, y: 20, width: 100, height: 40 }) };
-  const fakeDoc = { querySelector: (s) => (s === '#ok' ? btn : null), querySelectorAll: (s) => (s === 'button' ? [btn] : []) };
+test('installTop: the DOM builtins, and a card of them', async () => {
+  const btn = { getBoundingClientRect: () => ({ x: 10, y: 20, width: 100, height: 40 }) };
   const saved = { document: globalThis.document, location: globalThis.location };
-  globalThis.document = fakeDoc; globalThis.location = { href: 'https://lobby.example/play' };
+  globalThis.document = { querySelector: (s) => (s === '#ok' ? btn : null), querySelectorAll: (s) => (s === 'button' ? [btn] : []) };
+  globalThis.location = { href: 'https://lobby.example/play' };
   try {
-    const r = installTop({ kind: 'k', helpers: {
-      okBtn: { sig: 'okBtn()', impl: "() => $('#ok')", check: 'okBtn()' },
-      okAt: { impl: "() => rect(okBtn())" },                     // a top helper using another + a builtin
-      gone: { impl: "() => $('#nope')", check: 'gone()' },
-      $: { impl: '() => 1' },
-    } });
-    assert.deepEqual(r.helpers, ['okBtn', 'okAt', 'gone']);
-    assert.match(r.errors.join('\n'), /\$: shadows a top builtin/);
-    const T = globalThis.__copseTop;
-    assert.equal(T.kind, 'k');
-    assert.deepEqual(T.ctx.okAt(), { x: 10, y: 20, w: 100, h: 40, cx: 60, cy: 40 }, 'rect gives the centre a real click would use');
-    assert.equal(T.ctx.$$('button').length, 1);
-    assert.equal(await T.ctx.until(() => T.ctx.okBtn(), 100, 5), btn);
-    const c = T.card();
-    assert.equal(c.url, 'https://lobby.example/play');
-    const by = Object.fromEntries(c.helpers.map((h) => [h.name, h]));
-    assert.equal(by.okBtn.check.ok, true);
-    assert.equal(by.gone.check.ok, false);
-    assert.equal(by.$.check.error, 'not installed');
-    assert.ok(c.builtins.includes('rect(elOrSelector)'));
-    // reinstall replaces the set
-    installTop({ kind: 'k2', helpers: { only: { impl: '() => 2' } } });
-    assert.equal(globalThis.__copseTop.kind, 'k2');
-    assert.equal(globalThis.__copseTop.ctx.okBtn, undefined);
+    installTop();
+    const { ctx } = globalThis.__copseTop;
+    assert.deepEqual(ctx.rect('#ok'), { x: 10, y: 20, w: 100, h: 40, cx: 60, cy: 40 }, 'rect gives the centre a real click would use');
+    assert.equal(ctx.rect('#nope'), null);
+    assert.equal(ctx.$$('button').length, 1);
+    assert.equal(await ctx.until("$('#ok')", 100, 5), btn);
+    assert.equal(ctx.help().url, 'https://lobby.example/play');
+    assert.deepEqual(ctx.help().builtins.map((b) => b.split('(')[0]).sort(), Object.keys(ctx).sort(), 'the card names what is in scope');
   } finally { globalThis.document = saved.document; globalThis.location = saved.location; delete globalThis.__copseTop; }
 });
 
@@ -429,19 +393,8 @@ test('installTop is self-contained (the driver serializes it into another frame 
   // eslint-disable-next-line no-new-func
   const rebuilt = new Function('return (' + installTop.toString() + ')')();
   globalThis.document = { querySelector: () => null, querySelectorAll: () => [] };
-  try { assert.deepEqual(rebuilt({ kind: 'x', helpers: { a: { impl: '() => 1' } } }), { kind: 'x', helpers: ['a'], errors: [] }); }
+  try { rebuilt(); assert.equal(globalThis.__copseTop.ctx.$('x'), null); }
   finally { delete globalThis.document; delete globalThis.__copseTop; }
-});
-
-test('checkProfileSources covers top helpers; profileToInjectable converts top helper functions', () => {
-  const errs = checkProfileSources({ kind: 'k', top: { helpers: { rect: { impl: '() => 1' }, bad: { impl: '(' }, ok: { impl: "() => $('#x')", check: 'ok()' } } } });
-  assert.match(errs.join('\n'), /top\.rect: shadows a top builtin/);
-  assert.match(errs.join('\n'), /top\.bad\.impl/);
-  assert.equal(errs.length, 2);
-  const p = profileToInjectable({ kind: 'k', top: { helpers: { f: () => 1, g: { impl: () => 2, check: () => g() } } } }); // eslint-disable-line no-undef
-  assert.equal(typeof p.top.helpers.f.impl, 'string');
-  assert.equal(typeof p.top.helpers.g.check, 'string');
-  assert.deepEqual(checkProfileSources(p), []);
 });
 
 // ---------- preboot ----------
@@ -456,12 +409,11 @@ const runPreboot = (code, href) => {
 };
 
 test('prebootSources: self-guarded by match, records {ran,url} or {error}, never throws into the page', () => {
-  const [a, b, c] = prebootSources([{ kind: 'acme', preboot: {
+  const [a, b] = prebootSources([{ kind: 'acme', preboot: {
     lang: { match: '[?&]game=', src: 'window.forced = "en";' },
     boom: 'throw new Error("nope")',
-    fn: () => { window.fromFn = 1; },   // eslint-disable-line no-undef
   } }]);
-  assert.deepEqual([a.name, b.name, c.name], ['acme.lang', 'acme.boom', 'acme.fn']);
+  assert.deepEqual([a.name, b.name], ['acme.lang', 'acme.boom']);
   const game = runPreboot(a.code, 'https://g.example/?game=abc');
   assert.equal(game.forced, 'en');
   assert.equal(game.__copsePreboot['acme.lang'].url, 'https://g.example/?game=abc');
@@ -470,7 +422,6 @@ test('prebootSources: self-guarded by match, records {ran,url} or {error}, never
   assert.equal(lobby.__copsePreboot['acme.lang'], undefined);
   const w = runPreboot(b.code, 'x');
   assert.deepEqual(w.__copsePreboot['acme.boom'], { error: 'nope' });
-  assert.equal(runPreboot(c.code, 'x').fromFn, 1, 'a closure-free function becomes source');
 });
 
 test('coercePreboot: object as-is, a .js path becomes {file: text}, anything else is one inline script; broken input fails loud', () => {
@@ -540,7 +491,7 @@ test('hook(A), hook(B), unhook(A), unhookAll() → A never runs again (the repro
 test('a sampler startOn and a hook on the same method coexist and both come off cleanly', () => {
   const { ctx } = fresh(mkNode('S'));
   const calls = []; const view = { show() { calls.push('show'); } };
-  ctx.sample('s', () => 1, { every: 'pull', startOn: [view, 'show'] });
+  ctx.sample('s', () => 1, { startOn: [view, 'show'] });
   const un = ctx.hook(view, 'show', function (o, a) { calls.push('hook'); return o.apply(this, a); });
   view.show();                                                    // starts the sampler (its layer unwraps) — the hook stays
   assert.equal(ctx.sampled('s').state, 'running');
@@ -565,19 +516,9 @@ test('detect is retried only during the detect wait — afterwards eval / help()
   } finally { Date.now = realNow; delete globalThis.__cnt; }
 });
 
-test('object-method shorthand in a profile works (fnSrc turns it into a function expression)', () => {
-  assert.equal(fnSrc(function f(a) { return a; }).startsWith('function f'), true);
-  assert.equal(fnSrc((a) => a), '(a) => a');
-  const p = profileToInjectable({ kind: 'm', helpers: { model(name) { return 'm:' + name; }, async later(x) { return x; }, *gen() { yield 1; } }, detect() { return true; } });
-  assert.match(p.helpers.model.impl, /^function model\(name\)/);
-  assert.match(p.helpers.later.impl, /^async function later\(x\)/);
-  assert.match(p.helpers.gen.impl, /^function\* gen\(\)/);
-  assert.deepEqual(checkProfileSources(p), []);
-  const { ctx, target } = fresh(mkNode('S'));
-  const r = installProfiles(ctx, [JSON.parse(JSON.stringify(p))], target);
-  assert.deepEqual(r.errors, []);
-  assert.equal(ctx.model('x'), 'm:x');
-  assert.deepEqual([...ctx.gen()], [1]);
+test('a function in a profile is refused by name: JSON would drop it, and a dropped detect means "applies everywhere"', async () => {
+  await assert.rejects(resolveProfiles({ profiles: [{ kind: 'm', detect: () => true }] }), /profile m: detect is a function/);
+  await assert.rejects(resolveProfiles({ profiles: [{ kind: 'm', helpers: { model(n) { return n; } } }] }), /profile m: model is a function/);
 });
 
 test('a broken profile file fails loud with its path (it used to be silently dropped)', async () => {
@@ -587,14 +528,12 @@ test('a broken profile file fails loud with its path (it used to be silently dro
   await assert.rejects(resolveProfiles({ profiles: [join(dir, 'missing.mjs')] }), /profile file not found/);
 });
 
-test('installTop with no helpers still provides the DOM builtins (frame:"top" without a top profile)', () => {
-  globalThis.document = { querySelector: () => ({ getBoundingClientRect: () => ({ x: 0, y: 0, width: 10, height: 10 }) }), querySelectorAll: () => [] };
-  try {
-    const r = installTop({ kind: null, key: '|', helpers: {} });
-    assert.deepEqual(r.helpers, []);
-    const T = globalThis.__copseTop;
-    assert.equal(T.key, '|', 'the installed set is keyed, so the driver knows when to reinstall');
-    assert.equal(typeof T.ctx.$, 'function');
-    assert.deepEqual(T.ctx.rect('#x'), { x: 0, y: 0, w: 10, h: 10, cx: 5, cy: 5 });
-  } finally { delete globalThis.document; delete globalThis.__copseTop; }
+test('an enter recipe that cannot work is an error, never "no recipe"', () => {
+  const tick = (enter) => { const { ctx, target } = fresh(mkNode('Scene')); installProfiles(ctx, [{ kind: 'k', enter }], target); return enterTick(ctx, target); };
+  for (const [enter, says] of [[{ steps: [] }, /needs a `done`/], [{ done: '(' }, /k\.enter\.done/], [{ done: 'false', steps: [{ name: 's', do: '1' }] }, /enter\.s: a step needs/]]) {
+    assert.match(tick(enter).badEnter || '', says); assert.match(checkProfileSources({ kind: 'k', enter }).join(), says);
+  }
+  assert.match(checkProfileSources({ kind: 'k', detect: '!!puremvc.Facade.getInstance()' }).join(), /Facade\.instance/);
+  assert.deepEqual(checkProfileSources({ kind: 'k', detect: "!!puremvc.Facade.getInstance('core')" }), [], 'multicore: the only way there');
+  for (const fine of [{ steps: [{ name: 's', when: '(', do: '1' }] }, { steps: [{ name: 's', when: true, do: '1' }] }]) assert.deepEqual(tick({ done: 'true', steps: [], ...fine }), { done: true }, JSON.stringify(fine));
 });

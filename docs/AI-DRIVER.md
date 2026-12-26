@@ -30,7 +30,8 @@ Options: `{reachableGate: true, visualGate: true, visualMax: 4}` choose which fa
 |---|---|
 | `press` | `ref`, `opts` |
 | `get`, `call`, `patch` | `sel` ([`SELECTORS.md`](SELECTORS.md)); `call`: `args`; `patch`: `hooks: {before?, after?, replace?, label?, trace?}` |
-| `snapshot`, `interactive` | `opts` |
+| `snapshot` | `opts` |
+| `interactive` | |
 | `eval` | `expr` |
 | `sleep` | `ms` |
 
@@ -41,7 +42,7 @@ or async). Without an optional one, its facts are not collected or its step is `
 ## `patch` and trace
 
 In the page (from an `eval`: `__copse.patch(…)`), `patch(sel, {before, after, replace})` wraps a live method, to try a fix without a rebuild or to pin a random number.
-`{trace:true}` records its calls instead; `patch_calls()` without a selector merges all traced methods into one timeline:
+`{trace:true}` records its calls instead; `__copse.patch_calls()` without a selector merges all traced methods into one timeline:
 `i` order (counted on entry), `d` depth, `t` ms since the first patch, `dt` since the row before, `args` or the
 result of `label`, and `ret` or `threw`. `label: '(args, self) => …'` runs before the method and replaces `args`.
 
@@ -50,4 +51,4 @@ prototype or `Math`. Same timeline, same `patch_clear`; `name` defaults to `Clas
 sent as JSON. A listener that was registered before keeps the old function: patch what dispatches it. An empty trace is
 no proof that nothing ran.
 
-`patch_clear()` puts everything back. A re-injection drops patches; `logs` says so.
+`__copse.patch_clear()` puts everything back. A re-injection drops patches; `logs` says so.

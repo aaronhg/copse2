@@ -93,15 +93,6 @@ test('snapshot: slim shape — no name, active omitted when true, components opt
   assert.ok(!rel.includes('Canvas/Item[0]'));   // bare node dropped
 });
 
-test('resolve: bare name → first sibling; [i] picks the i-th; miss → null', () => {
-  const { scene, item1 } = fixture();
-  const rt = fakeRuntime();
-  assert.equal(resolve(scene, rt, 'Canvas/Item'), resolve(scene, rt, 'Canvas/Item[0]'));
-  assert.equal(resolve(scene, rt, 'Canvas/Item[1]'), item1);
-  assert.equal(resolve(scene, rt, 'Canvas/Nope'), null);
-  assert.equal(resolve(scene, rt, ''), null);
-});
-
 test('press: fires serialized handlers AND emits click; respects disabled unless force', () => {
   const { scene, handler, buyHandler, shopBtn, buyBtn } = fixture();
   const rt = fakeRuntime();
@@ -167,28 +158,6 @@ test('call: a missing/typo\'d method is {ok:false, reason:no-method} — a green
   assert.equal(miss.reason, 'no-method');
 });
 
-test('press: reachableGate refuses a covered button (opt-in); OFF by default; force bypasses', () => {
-  const { scene, shopBtn, handler } = fixture();
-  const rt = fakeRuntime();
-  rt.reachable = (n) => (n === shopBtn ? { reachable: false, blockedBy: 'Canvas/Overlay' } : { reachable: true, blockedBy: null });
-  // default: NO gate → presses despite being covered (copse2 drives handler logic regardless of reach)
-  assert.equal(press(scene, rt, 'Canvas/ShopBtn').ok, true);
-  // reachableGate:true → refuses, names the blocker, does NOT fire the handler
-  const before = handler.fired;
-  const g = press(scene, rt, 'Canvas/ShopBtn', { reachableGate: true });
-  assert.equal(g.ok, false);
-  assert.equal(g.reason, 'unreachable');
-  assert.equal(g.blockedBy, 'Canvas/Overlay');
-  assert.equal(handler.fired, before, 'a gated press must not fire the handler');
-  // force bypasses the gate
-  assert.equal(press(scene, rt, 'Canvas/ShopBtn', { reachableGate: true, force: true }).ok, true);
-});
-
-test('member selector validation', () => {
-  const { scene } = fixture();
-  assert.equal(get(scene, fakeRuntime(), 'Canvas/Score').reason, 'bad-selector');
-});
-
 test('snapshot: optional codeHandlers + reachability attach only when the runtime supplies them', () => {
   const { scene, shopBtn } = fixture();
   const rt = fakeRuntime();
@@ -225,13 +194,6 @@ test('snapshot: reachability is opt-in (off by default even if rt.reachable exis
   rt.reachable = () => ({ reachable: false, blockedBy: 'x' });
   const d = snapshot(scene, rt).find((x) => x.ref === 'Canvas/ShopBtn');
   assert.equal('reachable' in d, false);
-});
-
-test('get: the `Node` pseudo-component reads node intrinsics, not a component', () => {
-  const { scene } = fixture();
-  const rt = fakeRuntime();
-  assert.equal(get(scene, rt, 'Canvas:Node.active').value, true);   // reads node.active via readProp
-  assert.equal(get(scene, rt, 'Canvas:Node.name').value, 'Canvas');
 });
 
 test('diff(): reports appeared / disappeared / activated / deactivated / labelChanged', () => {

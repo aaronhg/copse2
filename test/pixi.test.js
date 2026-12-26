@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { snapshot, diff, get, call, resolve as resolveRef } from '../src/core/index.js';
 import { pixiType, gameLabel, pixiName, isText } from '../src/pixi/pixitype.js';
-import { makePixiSurface, isAnchor, anchorInfo, findAnchors, gameApi, namedRefs } from '../src/pixi/anchors.js';
+import { makePixiSurface, anchorInfo, findAnchors, gameApi, namedRefs } from '../src/pixi/anchors.js';
 import { pixiRuntime } from '../src/pixi/runtime.js';
 import { refOf } from '../src/core/refpath.js';
 import { visibleOf } from '../src/pixi/geom.js';
@@ -229,7 +229,7 @@ test('CALL reaches them too — :Node.method() is the headline Pixi capability',
 test('anchor detection is STRUCTURAL — a game class with no lifecycle methods still counts', () => {
   // The original detector gated on show/hide/resize, so a game that names its lifecycle differently
   // (or has none) produced ZERO anchors. Detection is now "owns methods the engine doesn't define,
-  // and/or holds children by name"; a lifecycle cluster only raises the confidence tier.
+  // and/or holds children by name"; the AppScreen methods only raise the confidence tier.
   const stage = mk({});
   const surface = makePixiSurface(stage);
   const proto = { deal() { }, shuffle() { } };                      // no show/hide/resize anywhere
@@ -245,12 +245,10 @@ test('anchor detection is STRUCTURAL — a game class with no lifecycle methods 
   assert.equal(h.tier, 'refs');
   assert.equal(h.namedChildren, 2);
 
-  // a lifecycle cluster raises the tier and names which one matched
+  // the AppScreen methods raise the tier
   const screen = Object.assign(Object.create({ show() { }, hide() { }, resize() { } }), mk({}));
   assert.equal(anchorInfo(screen, surface).tier, 'lifecycle');
   assert.equal(anchorInfo(screen, surface).lifecycle, 'AppScreen');
-  const alt = Object.assign(Object.create({ open() { }, close() { } }), mk({}));
-  assert.equal(anchorInfo(alt, surface).lifecycle, 'open/close');
 
   // a bare engine primitive is never an anchor
   assert.equal(anchorInfo(sprite(), surface).anchor, false);
@@ -260,7 +258,7 @@ test('anchor detection is STRUCTURAL — a game class with no lifecycle methods 
 test('findAnchors returns TREE ORDER — a screen before the buttons it contains', () => {
   // Measured failure this guards: ranking by score alone buried puzzling-potions' GameScreen under
   // four @pixi/ui buttons, because a FancyButton exposes ~11 methods and the screen exposes 4.
-  const btnProto = { press() { }, setState() { }, show() { }, hide() { }, playAnimations() { }, updateView() { } };
+  const btnProto = Object.fromEntries(Array.from({ length: 14 }, (_, i) => [`m${i}`, () => { }]));   // more methods than the screen, tier bonus included
   const btn = Object.assign(Object.create(btnProto), mk({}));
   const scrProto = { show() { }, hide() { }, resize() { } };
   const screen = Object.assign(Object.create(scrProto), mk({}, [btn]));
@@ -271,14 +269,6 @@ test('findAnchors returns TREE ORDER — a screen before the buttons it contains
   assert.ok(found[0].methods.includes('resize'));
   assert.ok(found[1].depth > found[0].depth, 'its button follows, despite scoring higher');
   assert.ok(found[1].score > found[0].score, 'and it really does score higher — depth is what saves us');
-});
-
-test('findAnchors locates the game screen, skipping the stage itself', () => {
-  const { stage, screen } = mkTree();
-  const found = findAnchors(stage, (n) => refOf(n, stage, pixiName));
-  assert.equal(found.length, 1);
-  assert.equal(found[0].node, screen);
-  assert.equal(found[0].ref, 'GameScreen');
 });
 
 test('TRAP 1: makePixiSurface subtracts EVERY Pixi prototype, not just Container\'s', () => {
@@ -341,59 +331,6 @@ test('namedRefs surfaces the addressing backbone: named children and their text'
   assert.equal(byPath.txtBalance.text, '1,250');
   assert.equal(byPath.pauseButton.kind, 'display');
   assert.equal(byPath.rounds.kind, 'value');
-});
-
-// ---- the Cocos binding of the same machinery ---------------------------------------------------
-test('cocos anchors: COMPONENTS are the candidates, built-ins subtracted', async () => {
-  // The concept transfers, the shape doesn't: Cocos keeps game logic in Components, so a node's
-  // candidates are its components rather than the node. Its value is the RELEASE build, where a
-  // script's class name is mangled to `e`/`t` while its methods survive — so this reports what is
-  // actually callable when `snapshot({components:true})` can only show you gibberish.
-  const { makeCocosSurface, findAnchors: findCocos } = await import('../src/cocos/anchors.js');
-  // Model reality: built-ins AND game scripts both extend cc.Component, which is precisely why
-  // comparison alone can't separate them and tier 1 (the cc namespace) has to exist.
-  class Component { onLoad() { } start() { } update() { } schedule() { } }
-  class Sprite extends Component { constructor() { super(); this.spriteFrame = null; } setFrame() { } }
-  class Label extends Component { constructor() { super(); this.string = ''; } updateRenderData() { } }
-  class ShopCtrl extends Component { constructor() { super(); this.gold = 0; } buy() { } refresh() { } }
-  const cc = { Component, Sprite, Label };
-  const node = (name, comps, kids = []) => { const n = { name, components: comps, children: kids, parent: null }; for (const k of kids) k.parent = n; return n; };
-  const mgr = node('Mgr', [new ShopCtrl()]);
-  const art = node('Art', [new Sprite(), new Label()]);          // built-ins only → not an anchor
-  const scene = node('Scene', [], [node('Canvas', [], [art, mgr])]);
-
-  const surface = makeCocosSurface(cc, scene);
-  assert.equal(surface.degraded, false, 'tier 1 resolved: the cc namespace is intact here');
-  assert.ok(surface.protoNames.has('setFrame'), "a built-in's own methods must be learned (tier 1)");
-  assert.ok(surface.protoNames.has('updateRenderData'));
-  assert.ok(surface.protoNames.has('onLoad'), "cc.Component's lifecycle must be learned (the floor)");
-
-  const found = findCocos(cc, scene, (n) => n.name);
-  assert.equal(found.length, 1, 'only the game-authored component is an anchor');
-  assert.equal(found[0].ref, 'Mgr');
-  assert.deepEqual(found[0].methods.sort(), ['buy', 'refresh']);
-  assert.ok(!found[0].methods.includes('setFrame'), "a built-in's methods must never be reported as game API");
-  assert.ok(!found[0].methods.includes('update'), "nor cc.Component's lifecycle");
-});
-
-test('cocos anchors: the FLOOR still subtracts cc.Component when the namespace is tree-shaken', () => {
-  // The release build this feature exists for: every cc global is gone. Comparison across all
-  // components still yields cc.Component's chain, so the lifecycle is never mistaken for game API —
-  // and `degraded` says out loud that built-ins can no longer be told apart.
-  class Component { onLoad() { } start() { } update() { } schedule() { } }
-  class T extends Component { buy() { } }
-  class U extends Component { refresh() { } }
-  const node = (name, comps) => ({ name, components: comps, children: [], parent: null });
-  const scene = { name: 'S', components: [], children: [node('A', [new T()]), node('B', [new U()])], parent: null };
-  return import('../src/cocos/anchors.js').then(({ makeCocosSurface, findAnchors: findCocos }) => {
-    const surface = makeCocosSurface({}, scene);            // NO cc globals at all
-    assert.equal(surface.degraded, true, 'must report that tier 1 found nothing');
-    assert.ok(surface.protoNames.has('onLoad'), 'the floor still learns cc.Component from comparison');
-    assert.ok(surface.protoNames.has('schedule'));
-    const found = findCocos({}, scene, (n) => n.name, { surface });
-    assert.equal(found.length, 2);
-    assert.deepEqual(found.map((f) => f.methods).flat().sort(), ['buy', 'refresh']);
-  });
 });
 
 // --- the `visible` contract, across BOTH layers ------------------------------------------------

@@ -21,7 +21,7 @@ function reason(st) {
 const label = (st, i) => st.step?.note || `${st.step?.op || ''} ${st.step?.ref || st.step?.sel || ''}`.trim() || `step ${i}`;
 
 /**
- * @param {Array<{name:string, result:{pass:boolean, steps:Array<{step:any, ok:boolean, ms:number, mismatch?:any, gate?:string, result?:any}>}}>} suites
+ * @param {Array<{name:string, result:{pass:boolean, steps:Array<{step:any, ok:boolean, ms:number, mismatch?:any, gate?:string, result?:any, errors?:any[]}>, error?:string}}>} suites
  * @returns {string} JUnit XML (one <testsuite> per script, one <testcase> per step)
  */
 export function toJUnit(suites) {
@@ -41,12 +41,12 @@ export function toJUnit(suites) {
         cases.push(`${open}</testcase>`);
       } else {
         sfail++;
-        const detail = esc(JSON.stringify(st.result ?? st.mismatch ?? st, null, 0).slice(0, 1000));
+        const detail = esc(JSON.stringify(st.errors ?? st.result ?? st.mismatch ?? st, null, 0).slice(0, 1000));
         cases.push(`${open}\n      <failure message="${esc(reason(st).slice(0, 200))}">${detail}</failure>\n    </testcase>`);
       }
     }
     if (!steps.length) { // an empty script proves nothing → surface it as a failing case, not silence
-      cases.push(`    <testcase name="${esc(`${s.name} · (no steps)`)}" classname="${esc(s.name)}" time="0.000">\n      <failure message="script has no steps — proves nothing"></failure>\n    </testcase>`);
+      cases.push(`    <testcase name="${esc(`${s.name} · ${s.result.error ? '(not run)' : '(no steps)'}`)}" classname="${esc(s.name)}" time="0.000">\n      <failure message="${esc((s.result.error || 'script has no steps — proves nothing').slice(0, 200))}">${esc(s.result.error || '')}</failure>\n    </testcase>`);
       sfail++;
     }
 

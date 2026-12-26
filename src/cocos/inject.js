@@ -11,20 +11,18 @@
 // We import the IN-PAGE pieces only (not the barrel) — `execute`/`localDriver`
 // run driver-side (Node/Playwright), so they have no business in the injected blob.
 import { snapshot, resolve, press, get, call } from '../core/index.js';
-import { cocosRuntime, install, findCC, startLogCapture } from './runtime.js';
+import { cocosRuntime, install, findCC } from './runtime.js';
 
 let chosen = false;   // somebody installed by hand: the search below must not put window.cc back
-const copse = { snapshot, resolve, press, get, call, cocosRuntime, install: (/** @type {any} */ cc, /** @type {any} */ target) => { chosen = true; return install(cc, target); }, findCC, startLogCapture };
+const copse = { snapshot, resolve, press, get, call, cocosRuntime, install: (/** @type {any} */ cc, /** @type {any} */ target) => { chosen = true; return install(cc, target); }, findCC };
 
 const g = /** @type {any} */ (globalThis);
 
 // Always available for ad-hoc use / a manual `copse.install(myCc)`.
 g.copse = copse;
 
-// NOTE: we do NOT auto-capture console here. Patching `console.*` makes it non-native and
-// can trip `isNative` guards (some builds treat a patched `console` as tampering and wipe their
-// own globals in response). The puppeteer driver captures console passively over CDP instead. If you're doing
-// a console-paste and want `__copse.logs()`, opt in explicitly: `copse.startLogCapture()`.
+// Console capture is the driver's, passively over CDP: patching `console.*` here makes it non-native, and some
+// builds treat that as tampering and wipe their own globals.
 
 /**
  * The live engine — `window.cc` once booted, OR a same-origin nested (i)frame's `cc`

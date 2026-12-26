@@ -89,8 +89,8 @@ export function makeFakeChrome(o = {}) {
     createCDPSession: async () => { await cdp('createSession'); return session; },
     target: () => ({ createCDPSession: async () => { await cdp('createSession'); return session; } }),
     screenshot: async () => { await cdp('screenshot'); return 'iVBORw0KGgo='; },
-    mouse: { move: () => cdp('mouse.move'), down: () => cdp('mouse.down'), up: () => cdp('mouse.up') },
-    touchscreen: { touchStart: () => cdp('touchStart'), touchEnd: () => cdp('touchEnd') },
+    mouse: { move: (x, y) => cdp(`mouse.move ${x},${y}`), down: (o) => cdp(`mouse.down ${(o && o.button) || 'left'} x${(o && o.clickCount) || 1}`), up: () => cdp('mouse.up') },
+    touchscreen: { touchStart: (x, y) => cdp(`touchStart ${x},${y}`), touchEnd: () => cdp('touchEnd') },
     keyboard: { down: () => cdp('key.down'), up: () => cdp('key.up') },
   };
   const browser = { pages: async () => { await cdp('pages'); return [page]; }, newPage: async () => { await cdp('newPage'); return page; }, close: async () => {}, disconnect: () => {} };

@@ -13,7 +13,8 @@
 //   plus a FACT gate over the step's side effects:
 //   • errors gate — result.errors (a console error / uncaught throw DURING the step — the driver
 //     collects them for every eval) fails the step even when `expect` matched, unless
-//     `allowErrors:true` OR the expect explicitly asserts `errors` (an explicit assertion overrides).
+//     `allowErrors:true` OR the expect explicitly asserts `errors` (an explicit assertion overrides). An error
+//     logged while no eval was running (a `sleep`, a screenshot) counts for the step it was logged in.
 
 /**
  * A script step — the op plus assertion fields, so steps freeze 1:1 out of recorded MCP eval calls.
@@ -23,7 +24,7 @@
  * @property {string} [expr]   expression — eval
  * @property {string|number} [timeout]  eval only: raise the driver's op deadline for this step ('90s'/ms). A long
  *   poll frozen from a session replays at the 60s default without it, and fails the step it was recorded from.
- * @property {string} [frame]  eval only: 'top' = the outer page (top helpers), or a URL substring; omit = the game frame
+ * @property {string} [frame]  eval only: 'top' = the outer page (DOM builtins), or a URL substring; omit = the game frame
  * @property {number} [ms]     duration — sleep
  * @property {number} [since]  log index — logs
  * @property {string} [note]   free-text intent, echoed in the report
@@ -58,7 +59,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // ECONNREFUSED render as `✗ [ECONNREFUSED] …`, wearing the same shape as a vocabulary it isn't part of.
 // Absent, never false: an unbranded Error makes no claim either way, and inventing one would be a lie.
 export const errClass = (e) => (e && e.copse
-  ? { ...(e.recoverable ? { recoverable: true } : {}), ...(e.code ? { code: e.code } : {}) }
+  ? { ...(e.recoverable && e.code !== 'interrupted' ? { recoverable: true } : {})   /* an interrupted call may have happened: "just call again" would do it twice */, ...(e.code ? { code: e.code } : {}) }
   : {});
 
 // Ops whose whole point is the value they return — a green one that omitted its value read as
@@ -108,6 +109,16 @@ export function subsetMatch(expected, actual, path = '') {
   return null;
 }
 
+/** Why a script must not start: the profile's recipe did not get the game to where it can be played. null = go on. */
+const notEntered = (driver) => {
+  const e = driver.lastEnter;
+  if (driver.installed === false && driver.mode !== 'web') return 'there is no game on this page: no engine was found. A plain web page needs --engine none';
+  if (!e || !['timeout', 'error'].includes(e.status)) return null;
+  const why = e.error || e.lastError;
+  return `the game was never entered (enter: ${e.status}${e.fired ? `, fired: ${e.fired.join(', ') || 'nothing'}` : ''}${why ? `, ${why}` : ''}) — the steps would run on a game nobody can play. \`copse2 help <url>\` shows the recipe; --no-enter skips it`;
+};
+const refused = (script, reason, error) => ({ pass: false, ...(script && script.name ? { name: script.name } : {}), reason, error, steps: [] });
+
 /** Run one step against the driver, capturing throws (a crash is a signal, not a runner failure). */
 async function execStep(driver, step) {
   const need = (method) => {
@@ -144,7 +155,7 @@ const tgt = (st) => Object.fromEntries(['at', 'css', 'frame', 'node'].filter((k)
  * depend on earlier state) unless `script.continueOnFail`.
  * @param {any} driver  the same Driver adapter `execute` consumes
  * @param {Script} script
- * @returns {Promise<{pass:boolean, name?:string, failedAt?:number, steps:Array<{step:ScriptStep, ok:boolean, ms:number, result?:any, mismatch?:{path:string,expected:any,actual:any}, gate?:'errors'}>}>}
+ * @returns {Promise<{pass:boolean, name?:string, reason?:string, error?:string, failedAt?:number, steps:Array<{step:ScriptStep, ok:boolean, ms:number, result?:any, errors?:any[], mismatch?:{path:string,expected:any,actual:any}, gate?:'errors'}>}>}
  *          per-step `{step, result}` mirrors `execute`'s returned steps. A passing step carries a TRUNCATED
  *          `result` when it's a READ op (auto) or step.capture/script.capture is set (and not capture:false);
  *          other passing steps omit it; failing steps carry the full result whole.
@@ -152,17 +163,22 @@ const tgt = (st) => Object.fromEntries(['at', 'css', 'frame', 'node'].filter((k)
 export async function runScript(driver, script) {
   const out = { pass: true, steps: [] };
   if (script && script.name) out.name = script.name;
+  // Errors the page logged since the last look. An eval reports its own; these are the ones nobody was waiting for.
+  let seen = 0;   // the `i` to go on from; a driver whose rows have none keeps them all, so there it is a count
+  const news = async () => {
+    let rows = null; try { rows = typeof driver.logs === 'function' ? await driver.logs({ level: ['error', 'pageerror'] }) : null; } catch { /* no log to read: the step's own result still counts */ }
+    const all = (Array.isArray(rows) ? rows : []).filter((l) => l && (l.level === 'error' || l.level === 'pageerror')), last = all.at(-1);
+    const fresh = last && last.i != null ? all.filter((l) => l.i >= seen) : all.slice(seen);
+    seen = last && last.i != null ? last.i + 1 : Math.max(seen, all.length);
+    return fresh;
+  };
+  await news();   // what the game logged before the script is not the script's
   for (const step of (script && script.steps) || []) {
     const t0 = Date.now();
-    if (step.op === 'sleep') {
-      await sleep(step.ms || 0);
-      out.steps.push({ step, ok: true, ms: Date.now() - t0 });
-      continue;
-    }
-    const result = await execStep(driver, step);
+    const result = step.op === 'sleep' ? (await sleep(step.ms || 0), undefined) : await execStep(driver, step);
     /** @type {any} */
     const rec = { step, ok: true, ms: Date.now() - t0 };
-    const expected = step.expect;
+    const expected = step.op === 'sleep' ? undefined : step.expect;
     if (expected !== undefined) {
       const m = subsetMatch(expected, result);
       if (m) { rec.ok = false; rec.mismatch = m; }
@@ -171,7 +187,10 @@ export async function runScript(driver, script) {
     }
     // the errors gate — an explicit expect on `errors` overrides it; `allowErrors` opts out.
     const asserts = (k) => expected !== null && typeof expected === 'object' && !Array.isArray(expected) && k in expected;
-    if (rec.ok && !step.allowErrors && !asserts('errors') && result && Array.isArray(result.errors) && result.errors.length) {
+    const own = result && Array.isArray(result.errors) ? result.errors : [];
+    const late = (await news()).filter((l) => !own.some((e) => e && e.level === l.level && e.text === l.text));
+    const errors = [...own, ...late];
+    if (rec.ok && !step.allowErrors && !asserts('errors') && errors.length) {
       // Two opt-in levers narrow the gate (step overrides script), so a real crash still fails but background
       // noise doesn't: `errorGate` sets the source floor ('uncaught' → only a real throw, level 'pageerror';
       // 'off' → nothing gates), and `ignoreErrors` drops errors whose text matches a regex (a chatty game's
@@ -180,7 +199,7 @@ export async function runScript(driver, script) {
       const ig = step.ignoreErrors ?? (script && script.ignoreErrors);
       let re = null;
       if (ig) { try { re = new RegExp([].concat(ig).join('|'), 'i'); } catch { re = null; } } // bad pattern → no filter (gate stays strict)
-      const gateable = mode === 'off' ? [] : result.errors.filter((e) =>
+      const gateable = mode === 'off' ? [] : errors.filter((e) =>
         (mode !== 'uncaught' || (e && e.level === 'pageerror')) && !(re && re.test((e && e.text) || '')));
       if (gateable.length) { rec.ok = false; rec.gate = 'errors'; }
     }
@@ -188,7 +207,9 @@ export async function runScript(driver, script) {
     // TRUNCATED result when it's a READ op (auto — the value is the point), or when opted in via
     // step.capture / script.capture; `capture:false` suppresses even a read's auto-capture. Same
     // truncation as dump_script's `observed`, so a live-run value and a dumped step read identically.
-    if (!rec.ok) rec.result = result;
+    if (late.length) rec.errors = late;
+    if (!rec.ok) { if (result !== undefined) rec.result = result; }
+    else if (result === undefined) { /* a sleep has nothing to show */ }
     else if (step.capture !== false && (step.capture === true || READ_OPS.has(step.op) || (script && script.capture))) rec.result = truncate(result);
     out.steps.push(rec);
     if (!rec.ok) {
@@ -206,6 +227,7 @@ export async function runScript(driver, script) {
  * independent tests, so by default the game is reset (driver.reload) BETWEEN them for
  * isolation (the first runs on the fresh connect); `reset:false` chains them on shared
  * state instead, and a driver without reload (a fake in tests) is a no-op either way.
+ * A script is not started on a game the profile's enter recipe did not get into: it fails with `not-entered`.
  * Returns an aggregate + the per-script results (feed `suites` straight to toJUnit).
  * @param {any} driver
  * @param {Array<{name:string, script:Script}>} scripts
@@ -216,8 +238,11 @@ export async function runScripts(driver, scripts, { reset = true } = {}) {
   const suites = [];
   let failed = 0;
   for (let i = 0; i < scripts.length; i++) {
-    if (reset && i > 0 && typeof driver.reload === 'function') await driver.reload();
-    const result = await runScript(driver, scripts[i].script);
+    const { script } = scripts[i];
+    let stop = null;
+    if (reset && i > 0 && typeof driver.reload === 'function') { try { await driver.reload(); } catch (e) { stop = refused(script, 'reload-failed', e instanceof Error ? e.message : String(e)); } }
+    const out = stop ? null : notEntered(driver);
+    const result = stop || (out ? refused(script, 'not-entered', out) : await runScript(driver, script));
     if (!result.pass) failed++;
     suites.push({ name: scripts[i].name || scripts[i].script.name || `script-${i}`, result });
   }

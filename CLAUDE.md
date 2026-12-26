@@ -12,12 +12,12 @@ frozen script. Generic browser control (navigation, network, performance) is `ch
 
 ```bash
 npm run check -- --fast  # while working (~10s): build, types, lint, tests, de-id
-npm run check            # before handing over (~1 min): the same + the mutants → .check/report.md
+npm run check            # before handing over (~1.5 min): the same + the mutants → .check/report.md
 npm run test:l2          # needs a real Chrome / engine source; skips what it can't find
 npm run test:l2:attach   # the same on the Chrome already at :9222; touches only the tabs it opens
 node bench/run.mjs       # where copse2's own time goes, no browser; --json a.json, then bench/compare.mjs a.json b.json
-copse2 help <url>        # the interface card of a live game + how enter went. `copse2 --help` lists every command
-copse2 profiles          # offline: which profiles load, and do their sources compile
+node src/cli.js help <url>   # the interface card of a live game + how enter went. `--help` lists every command. The docs write `copse2` for `node src/cli.js` (or run `npm link`)
+node src/cli.js profiles     # offline: which profiles load, and do their sources compile
 ```
 
 **Before you call a change done**, run `npm run check` and hand over its page. A red line is a mistake this code has made
@@ -33,7 +33,7 @@ before; its message says why. Corrected on something new? Add a check, not a sen
 | `src/drivers/puppeteer.js` | `connect()`: boot, reconnect, wake, enter, eval, real input, screenshot. Needs `puppeteer-core` (optional peer) |
 | `src/mcp/`, `src/cli.js` | thin layers over the driver |
 | `src/script.js`, `src/harness.js` | `copse2 run` (`docs/SCRIPTS.md`) · `execute`, which arbor drives (`docs/AI-DRIVER.md`) |
-| `test/helpers/` | fake `cc`, fake Chrome: use these, not a browser |
+| `test/helpers/` | fake `cc`, fake Chrome, and `process.mjs`, which runs the real command over them: use these, not a browser |
 
 Format references: `docs/PROFILES.md`, `docs/SELECTORS.md`, `docs/MCP.md`, `docs/INJECT.md`.
 
@@ -47,7 +47,7 @@ Format references: `docs/PROFILES.md`, `docs/SELECTORS.md`, `docs/MCP.md`, `docs
   `reachable`), arbor the driver and `capabilities`. The in-page globals (`__copse*`) and `COPSE_*` are part of that.
 - **Selectors are coir's grammar** (`Parent/Child[i]:Comp.member`). Change them in both or not at all.
 - **Fail loud, not long.** Every wait has a limit; a failure carries `{recoverable, code}` (`errClass` in `src/script.js`).
-  An op that may have run is `interrupted`, never "retry": a blind retry does it twice.
+  An op that may have run is `interrupted` or `op-timeout`: its message says to look first, a blind retry does it twice.
 - **A session outlives a reload.** The page side can vanish between any two calls. New in-page state must survive
   re-injection or be reported lost (`cp.reinjects`, a line in `logs`).
 - **Some waits are the feature.** The settling time after a wake, the enter recipe's `interval`, `INPUT_SETTLE_MS` and the
@@ -56,8 +56,6 @@ Format references: `docs/PROFILES.md`, `docs/SELECTORS.md`, `docs/MCP.md`, `docs
 - **Bundles are minified.** Nothing in the page may read its own function names.
 - **An index of the scene lives for one synchronous call.** Nothing signals that the tree changed.
 - **Check computed answers against built geometry**, not against another copse2 read.
-- **Never read `puremvc.Facade.getInstance()`** in a profile; read `Facade.instance`. Called too early, `getInstance()` builds
-  the base singleton and the game hangs in loading.
 
 ## What an answer means
 
@@ -66,7 +64,7 @@ Format references: `docs/PROFILES.md`, `docs/SELECTORS.md`, `docs/MCP.md`, `docs
   a real pointer event too, and refuses a covered button.
 - `reachable` is computed from geometry: `false` and `'unsure'` mean look, not proof. It answers for touches, so a button
   under an opaque picture is `reachable:true`; `visible` and `occludedBy` say more. No alpha hit areas.
-- A press with `wired:false` hit something nobody listens to. Confirm with `changed` or an `eval`.
+- A press with `wired:false` hit something nobody listens to. Confirm with an `eval` (the driver's `press` also returns `changed`).
 - Release builds rename component classes: `getComponent('Label')` and serialized handler names still work,
   `components[].type` does not. A release build may have no `window.cc` at all.
 - Not testable here: how it looks, timing and feel, physics, audio, state kept in closures.

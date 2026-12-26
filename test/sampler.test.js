@@ -1,11 +1,9 @@
 // Samplers (src/core/sampler.js) over a FAKE clock + timer — no engine, no browser. Proves: rows are copied
-// at sample time, auto-stop on duration / limit (and 'drop' as a ring), changesOnly, error rows that are kept
-// (deduped) instead of swallowed, startOn by hook and by condition (and the hook restored), consume reads,
-// 'pull' mode, keyed deltas — and that keyBy + 'pull' reproduces the tree recorder's drain() exactly.
+// at sample time, auto-stop on duration / limit, changesOnly, error rows that are kept
+// (deduped) instead of swallowed, startOn by hook and by condition (and the hook restored), consume reads.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { makeSamplers, foldKeyed } from '../src/core/sampler.js';
-import { makeTreeRecorder } from '../src/cocos/tree-record.js';
+import { makeSamplers } from '../src/core/sampler.js';
 
 // a manual clock: advance(ms) fires every interval timer that comes due, in order
 function fakeEnv() {
@@ -47,7 +45,7 @@ test('timer mode: samples every N ms, copies the value at sample time, stops its
   assert.equal(f.live(), 0, 'no interval left behind');
 });
 
-test('limit: stop (default) or drop the oldest (ring) with a dropped count', () => {
+test('limit: stops there', () => {
   const f = fakeEnv(); const S = makeSamplers(f.env);
   let n = 0;
   S.start('a', () => n++, { every: 10, limit: 3 });
@@ -56,13 +54,6 @@ test('limit: stop (default) or drop the oldest (ring) with a dropped count', () 
   assert.deepEqual(a.rows.map((x) => x.v), [0, 1, 2]);
   assert.equal(a.reason, 'limit');
   assert.equal(f.live(), 0);
-  n = 0;
-  S.start('b', () => n++, { every: 10, limit: 3, overflow: 'drop' });
-  f.advance(55);
-  const b = S.read('b');
-  assert.deepEqual(b.rows.map((x) => x.v), [3, 4, 5]);
-  assert.equal(b.dropped, 3);
-  assert.equal(b.state, 'running');
 });
 
 test('changesOnly keeps a row only when the value changes', () => {
@@ -147,97 +138,15 @@ test('reads: since filters, consume returns only what is new and frees it; no na
   assert.equal(f.live(), 0);
 });
 
-test('same name replaces (the old one stops); pull mode samples once per read, no timer', () => {
+test('same name replaces (the old one stops)', () => {
   const f = fakeEnv(); const S = makeSamplers(f.env);
   S.start('a', () => 1, { every: 10 });
   S.start('a', () => 2, { every: 10 });
   assert.equal(f.live(), 1, 'the replaced sampler\'s interval was cleared');
-  S.stop('a');
-  let v = 0;
-  S.start('p', () => ++v, { every: 'pull' });
-  assert.equal(f.live(), 0, 'pull mode installs no timer');
-  f.advance(1000);
-  assert.deepEqual(S.read('p').rows.map((x) => x.v), [1]);
-  assert.deepEqual(S.read('p', { consume: true }).rows.map((x) => x.v), [1, 2]);
-  assert.deepEqual(S.read('p', { consume: true }).rows.map((x) => x.v), [3]);
-});
-
-test('keyBy: a list becomes per-key deltas {changed, removed, base}; fields project; foldKeyed merges a read', () => {
-  const f = fakeEnv(); const S = makeSamplers(f.env);
-  let list = [{ ref: 'A', active: true, x: 1, noise: 9 }, { ref: 'B', active: true, x: 2 }];
-  S.start('k', () => list, { every: 10, for: 1000, keyBy: 'ref', fields: ['active', 'x'] });
-  f.advance(5);
-  list = [{ ref: 'A', active: true, x: 1, noise: 10 }, { ref: 'B', active: false, x: 2 }];  // B flips; A's noise isn't a field
-  f.advance(10);
-  list = [{ ref: 'A', active: true, x: 1 }, { ref: 'C', active: true, x: 3 }];             // B gone, C new
-  f.advance(10);
-  f.advance(10);                                                                            // steady → no row
-  const r = S.read('k');
-  assert.equal(r.keyBy, 'ref');
-  assert.equal(r.rows.length, 3);
-  assert.deepEqual(r.rows[0], { i: 0, t: 0, base: true, changed: [{ ref: 'A', active: true, x: 1 }, { ref: 'B', active: true, x: 2 }], removed: [] });
-  assert.deepEqual(r.rows[1].changed, [{ ref: 'B', active: false, x: 2 }]);
-  assert.deepEqual(r.rows[2], { i: 2, t: 20, changed: [{ ref: 'C', active: true, x: 3 }], removed: ['B'] });
-  assert.deepEqual(foldKeyed(r.rows, 'ref'), { base: true, changed: [{ ref: 'A', active: true, x: 1 }, { ref: 'C', active: true, x: 3 }], removed: [] },
-    'B was added and removed within the window → neither changed nor removed after a base');
-  assert.deepEqual(foldKeyed(r.rows.slice(1), 'ref'), { base: false, changed: [{ ref: 'C', active: true, x: 3 }], removed: ['B'] });
-});
-
-test('keyBy + pull + fields = the tree recorder: same frames, identical drain() output', () => {
-  const FIELDS = ['active', 'position', 'opacity', 'label'];
-  const frames = [
-    [{ ref: 'C/Bg', active: true, position: [0, 0] }, { ref: 'C/Play', active: true, position: [10, 10], label: 'PLAY', button: true, interactable: true }],
-    [{ ref: 'C/Bg', active: true, position: [0, 0] }, { ref: 'C/Play', active: true, position: [10, 20], label: 'PLAY', button: true, interactable: false }],
-    [{ ref: 'C/Bg', active: true, position: [0, 0] }, { ref: 'C/Coin', active: true, position: [5, 5], opacity: 128 }],
-    [{ ref: 'C/Bg', active: true, position: [0, 0] }, { ref: 'C/Coin', active: true, position: [5, 5], opacity: 128 }],
-  ];
-  let i = 0;
-  const rec = makeTreeRecorder(() => frames[i]); rec.start();
-  const S = makeSamplers(fakeEnv().env);
-  // the preset: what `__copse.record` would become if it were rebuilt on samplers
-  const preset = {
-    start: () => S.start('__tree', () => frames[i], { every: 'pull', keyBy: 'ref', fields: FIELDS }),
-    drain: () => foldKeyed(S.read('__tree', { consume: true }).rows, 'ref'),
-  };
-  preset.start();
-  for (i = 0; i < frames.length; i++) {
-    const a = rec.drain(); const b = preset.drain();
-    assert.deepEqual(b, a, `frame ${i}`);
-  }
-  // null snapshot on the first drain: both report an empty base
-  const rec2 = makeTreeRecorder(() => null);
-  const S2 = makeSamplers(fakeEnv().env); S2.start('t', () => null, { every: 'pull', keyBy: 'ref', fields: FIELDS });
-  assert.deepEqual(foldKeyed(S2.read('t', { consume: true }).rows, 'ref'), rec2.drain());
 });
 
 
 // ---------- review fixes (2026-12) ----------
-
-test('keyed + overflow:"drop" keeps the BASE: the two oldest rows merge, so every key survives', () => {
-  let v = [{ ref: 'a', x: 0 }, { ref: 'b', x: 0 }];
-  const S = makeSamplers(fakeEnv().env);
-  S.start('k', () => v, { every: 'pull', keyBy: 'ref', limit: 2, overflow: 'drop' });
-  S.read('k'); v = [{ ref: 'a', x: 1 }, { ref: 'b', x: 0 }]; S.read('k'); v = [{ ref: 'a', x: 2 }, { ref: 'b', x: 0 }];
-  const r = S.read('k');
-  assert.equal(r.rows.length, 2);
-  assert.equal(r.rows[0].base, true, 'the first row is still a base');
-  assert.equal(r.dropped, 1);
-  const f = foldKeyed(r.rows, 'ref');
-  assert.deepEqual(f, { base: true, changed: [{ ref: 'a', x: 2 }, { ref: 'b', x: 0 }], removed: [] }, 'b is still there');
-});
-
-test('keyed + drop after a consuming read: the oldest deltas merge into one combined delta', () => {
-  let v = [{ ref: 'a', x: 0 }, { ref: 'b', x: 0 }, { ref: 'c', x: 0 }];
-  const S = makeSamplers(fakeEnv().env);
-  S.start('k', () => v, { every: 'pull', keyBy: 'ref', limit: 2, overflow: 'drop' });
-  S.read('k', { consume: true });                                 // the consumer now holds the base
-  v = [{ ref: 'a', x: 1 }, { ref: 'b', x: 0 }, { ref: 'c', x: 0 }]; S.read('k');
-  v = [{ ref: 'a', x: 1 }, { ref: 'c', x: 0 }]; S.read('k');      // b removed
-  v = [{ ref: 'a', x: 1 }, { ref: 'c', x: 5 }];
-  const r = S.read('k', { consume: true });
-  assert.equal(r.rows.some((x) => x.base), false, 'deltas stay deltas');
-  assert.deepEqual(foldKeyed(r.rows, 'ref'), { base: false, changed: [{ ref: 'a', x: 1 }, { ref: 'c', x: 5 }], removed: ['b'] });
-});
 
 test("durations: for/every take '5s' / '100ms' like the rest of copse2; an unreadable for throws", () => {
   const f = fakeEnv(); const S = makeSamplers(f.env);

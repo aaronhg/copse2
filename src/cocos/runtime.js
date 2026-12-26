@@ -14,9 +14,6 @@ import { makeBridge } from '../core/bridge.js';
 import { makeReachable } from './reachable.js';
 import { makeVisualManifest, frameRectToViewport } from './visual.js';
 import { probe } from './probe.js';
-import { makeCocosSurface, findAnchors } from './anchors.js';
-import { namedRefs } from '../core/anchors.js';
-import { refOf } from '../core/refpath.js';
 import { synthTap } from './geom.js';
 import { makeTreeRecorder } from './tree-record.js'; // live node-tree recorder (continuous-stream drain)
 import { safeBool } from '../core/eval-cond.js';
@@ -52,11 +49,11 @@ function baseRuntime(cc) {
   const listeners = (n, visit) => {
     const ep = n._eventProcessor; if (!ep) return false;
     const btn = Button ? n.getComponent(Button) : null;
-    for (const key of ['capturingTarget', 'bubblingTarget', '_capturingTarget', '_bubblingTarget']) {
+    for (const key of ['capturingTarget', 'bubblingTarget']) {
       const inv = ep[key]; if (!inv) continue;
-      const table = inv._callbackTable || inv.callbackTable; if (!table) continue;
+      const table = inv._callbackTable; if (!table) continue;
       for (const type of Object.keys(table)) {
-        for (const ci of (table[type].callbackInfos || table[type]._callbackInfos) || []) {
+        for (const ci of table[type].callbackInfos || []) {
           if (ci && !(btn && ci.target === btn) && visit(type, ci) === true) return true;
         }
       }
@@ -77,10 +74,10 @@ function baseRuntime(cc) {
         || (!cc[bare] && bare === type && n.getComponent(`cc.${type}`)) || null;   // `cc` without the class: its registered name still works
     },
     readProp: (c, p) => c[p],
-    // node intrinsics for the tree recorder: LOCAL position (3.x Vec3 / 2.x x,y) rounded to drop sub-pixel
-    // jitter, and opacity (3.x UIOpacity component / 2.x node.opacity). null when unavailable.
-    position: (n) => { try { const p = n.position || (n.x != null ? { x: n.x, y: n.y } : null); return p ? [Math.round(p.x), Math.round(p.y)] : null; } catch { return null; } },
-    opacity: (n) => { try { const o = cc.UIOpacity ? n.getComponent(cc.UIOpacity) : null; return o ? o.opacity : (typeof n.opacity === 'number' ? n.opacity : null); } catch { return null; } },
+    // node intrinsics for the tree recorder: LOCAL position rounded to drop sub-pixel
+    // jitter, and opacity (UIOpacity component). null when unavailable.
+    position: (n) => { try { const p = n.position; return p ? [Math.round(p.x), Math.round(p.y)] : null; } catch { return null; } },
+    opacity: (n) => { try { const o = cc.UIOpacity ? n.getComponent(cc.UIOpacity) : null; return o ? o.opacity : null; } catch { return null; } },
     callMethod: (c, m, args) => (typeof c[m] === 'function' ? c[m](...args) : undefined),
     asButton: (n) => (Button ? n.getComponent(Button) : n.getComponent('cc.Button')) || null,
     isInteractable: (b) => b.interactable !== false,
@@ -162,34 +159,6 @@ export function findCC(win = globalThis, depth = 0) {
 }
 
 /**
- * OPT-IN console capture: patch `console.*` + uncaught errors into a capped ring buffer,
- * readable via `__copse.logs(since?)`. **Not run by default** — patching `console.*` makes it
- * non-native, which can trip `isNative` guards (some builds wipe their own globals when they
- * detect a patched `console`). The puppeteer driver captures console passively over CDP instead;
- * only call this for a console-paste where you want `__copse.logs()`. Idempotent.
- * @param {any} [target] @param {number} [max]
- */
-export function startLogCapture(target = globalThis, max = 1000) {
-  if (target.__copseLogs) return target.__copseLogs;
-  const buf = []; target.__copseLogs = buf;
-  const safe = (a) => { try { return typeof a === 'string' ? a : JSON.stringify(a); } catch { return String(a); } };
-  const push = (level, text, extra) => { buf.push({ level, text, t: Date.now(), ...extra }); if (buf.length > max) buf.shift(); };
-  const c = target.console || (typeof console !== 'undefined' ? console : null);
-  if (c) for (const k of ['log', 'info', 'warn', 'error', 'debug']) {
-    const orig = c[k];
-    if (typeof orig !== 'function') continue;
-    c[k] = (...args) => { try { push(k, args.map(safe).join(' ')); } catch { /* ignore */ } return orig.apply(c, args); };
-  }
-  try {
-    if (target.addEventListener) {
-      target.addEventListener('error', (e) => push('error', e.message || String(e.error || 'error'), { stack: e.error && e.error.stack }));
-      target.addEventListener('unhandledrejection', (e) => push('error', 'unhandledrejection: ' + safe(e.reason)));
-    }
-  } catch { /* ignore */ }
-  return buf;
-}
-
-/**
  * Build the in-page `visualManifest(sel)` — resolve sel→node, project its screen rect + dynamic mask rects
  * to VIEWPORT CSS px (via the game-canvas metrics), the geometry a driver needs to sign a node's pixels.
  * SHARED by install() (the full QA surface) and installProbe() (so mast's `--until drawn:` can read a node's
@@ -225,11 +194,8 @@ function makeVisualManifestFn(cc, rt) {
  * @param {any} cc @param {any} [target]
  */
 export function install(cc, target = globalThis) {
-  // NOTE: we deliberately do NOT startLogCapture() here — patching the page's `console.*`
-  // makes them non-native, which can trip `isNative` guards (some builds wipe their own globals
-  // when they detect a patched `console`). The puppeteer driver captures console passively via CDP
-  // (`page.on('console')`) instead — no page-visible patching. For console-paste use
-  // where you want `__copse.logs()`, opt in explicitly with `copse.startLogCapture()`.
+  // Never patch the page's `console.*` here: that makes them non-native, which can trip `isNative` guards (some
+  // builds wipe their own globals). The driver reads the console passively over CDP.
   const rt = cocosRuntime(cc);
   const root = () => cc.director.getScene();
 
@@ -250,27 +216,6 @@ export function install(cc, target = globalThis) {
       probe: () => probe(cc, target),               // reads the active profile off `target`
     },
   });
-  // anchors(): which nodes carry a GAME-authored component, and what is callable on it. On a dev
-  // build `snapshot({components:true})` already tells you the class names, so this is mostly
-  // redundant — its value is the RELEASE build, where those names are mangled to `e`/`t` while the
-  // methods survive intact. Same tool, same shape as the Pixi lane; different place to look
-  // (components, not the node itself). See docs/ENGINES.md §3 and src/cocos/anchors.js.
-  api.anchors = (opts = {}) => {
-    const scene = root();
-    if (!scene) return [];
-    const surface = makeCocosSurface(cc, scene);
-    return findAnchors(cc, scene, (n) => refOf(n, scene), { ...opts, surface })
-      .map(({ node: n, obj, ref, depth, tier, lifecycle, score, methods }) => {
-        const all = namedRefs(obj, surface, { isDisplay: (v) => !!(v && typeof v === 'object' && Array.isArray(v.children)) });
-        const cap = opts.namedCap ?? 25;
-        return {
-          ref, depth, tier, ...(lifecycle ? { lifecycle } : {}), score,
-          component: (obj && obj.constructor && obj.constructor.name) || 'Unknown',  // mangled on release — that's the point
-          sel: `${ref}:${(obj && obj.constructor && obj.constructor.name) || '?'}`,
-          methods, named: all.slice(0, cap), namedTotal: all.length,
-        };
-      });
-  };
   // the load surface too, so the full bridge is a SUPERSET of the probe bridge (a metrics/`--until` driver
   // works on either bundle). visualManifest is the bridge's own.
   Object.assign(api, makeLoadSurface(cc, rt, root, visualManifest));
@@ -288,7 +233,6 @@ function assetsPending(cc) {
   if (am && am.downloader) {
     const dl = am.downloader, dn = dl._downloading;
     if (dn && typeof dn.count === 'number') { pend += dn.count; known = true; }
-    else if (dn && dn._map && typeof dn._map.size === 'number') { pend += dn._map.size; known = true; }
     if (dl._queue && typeof dl._queue.length === 'number') { pend += dl._queue.length; known = true; }
   }
   return { known, pending: pend };

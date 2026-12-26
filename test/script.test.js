@@ -4,7 +4,7 @@
 // stop-on-first-fail vs continueOnFail, and the {step, result} report shape.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { runScript, subsetMatch } from '../src/script.js';
+import { runScript, runScripts, subsetMatch } from '../src/script.js';
 
 // A fake Driver: eval answers from a table keyed by the expression (mirrors test/mcp.test.js's fakeCp).
 // `errs[expr]` attaches console errors the way the real driver does for anything logged during an eval.
@@ -18,7 +18,7 @@ function fakeDriver(overrides = {}, table = {}, errs = {}) {
       if (errs[expr]) r.errors = errs[expr];
       return r;
     },
-    logs(since = 0) { this.calls.push(['logs', since]); return []; },
+    logs(since = 0) { if (typeof since === 'number') this.calls.push(['logs', since]); return []; },   // {level} is the runner looking for errors, not a step
     ...overrides,
   };
 }
@@ -219,4 +219,31 @@ test('input.click / input.touch / input.key / viewport steps reach the driver wi
 test('an empty script proves nothing → pass:false', async () => {
   assert.equal((await runScript(fakeDriver(), { steps: [] })).pass, false);
   assert.equal((await runScript(fakeDriver(), {})).pass, false);
+});
+
+test('errors nobody waited for count for the step they were logged in; those from before the script do not', async () => {
+  const log = [{ level: 'error', text: 'at boot' }], d = fakeDriver({ logs: () => log, screenshot: () => { log.push({ level: 'pageerror', text: 'meanwhile' }); return { ok: true }; } });
+  const run = (more = {}) => runScript(d, { ...more, steps: [{ op: 'eval', expr: 'act()' }, { op: 'screenshot' }] });
+  const r = await run(); assert.deepEqual([r.pass, r.failedAt, r.steps[1].errors[0].text], [false, 1, 'meanwhile']);
+  assert.equal((await run({ ignoreErrors: 'meanwhile' })).pass, true); assert.equal((await run({ errorGate: 'off' })).pass, true);
+});
+
+test('runScripts: a reload that fails, or that does not get into the game, fails that script only', async () => {
+  const s = { name: 's', script: { steps: [{ op: 'eval', expr: 'act()' }] } }; let n = 0;
+  const d = fakeDriver({ lastEnter: { status: 'done' }, reload() { n++; if (n === 1) throw new Error('tab is gone'); this.lastEnter = { status: n === 2 ? 'timeout' : 'done', fired: [] }; } });
+  const r = await runScripts(d, [s, s, s, s]);
+  assert.deepEqual(r.suites.map((x) => x.result.reason || x.result.pass), [true, 'reload-failed', 'not-entered', true]); assert.equal(r.failed, 2);
+});
+
+test('runScripts: no game on the page is not a pass', async () => {
+  const s = [{ name: 's', script: { steps: [{ op: 'screenshot' }] } }], run = async (d) => (await runScripts(fakeDriver({ screenshot: () => ({ ok: true }), ...d }), s)).pass;
+  assert.equal(await run({ installed: false, engine: 'cocos' }), false);
+  assert.equal(await run({ lastEnter: { status: 'no-profile', kinds: ['k'] } }), true);
+});
+
+test('verdict: a later success does not make up for a failure, "" is not 0, and a step\'s own ignoreErrors wins', async () => {
+  const d = (value, errors) => fakeDriver({ eval: async () => ({ ok: true, value, ...(errors ? { errors } : {}) }) }), ev = (o) => ({ op: 'eval', expr: '1', ...o });
+  assert.equal((await runScript(d(1), { continueOnFail: true, steps: [ev({ expect: { value: 2 } }), ev({ expect: { value: 1 } })] })).pass, false);
+  assert.equal((await runScript(d(''), { steps: [ev({ expect: { value: 0 } })] })).pass, false);
+  assert.equal((await runScript(d(1, [{ level: 'error', text: 'coins' }]), { ignoreErrors: 'coins', steps: [ev({ ignoreErrors: 'sse' })] })).pass, false);
 });

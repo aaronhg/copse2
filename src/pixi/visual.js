@@ -34,10 +34,9 @@ function toViewport(app, r) {
  * `makeVisualManifest(app, root)` → `(node) => manifest`, the node-anchored visual descriptor:
  * its screen rect plus the rects of descendants whose pixels change frame-to-frame (text, particles)
  * so a signature compare never trips on animation jitter.
- * @param {any} app @param {()=>any} root @param {{dynamicTypes?:string[]}} [opts]
+ * @param {any} app @param {()=>any} root
  */
-export function makeVisualManifest(app, root, { dynamicTypes = DEFAULT_DYNAMIC } = {}) {
-  const dyn = new Set(dynamicTypes);
+export function makeVisualManifest(app, root) {
   return (node) => {
     const stage = root();
     const ref = refOf(node, stage, pixiName, true) || pixiName(node);
@@ -48,7 +47,7 @@ export function makeVisualManifest(app, root, { dynamicTypes = DEFAULT_DYNAMIC }
     const maskRects = [];
     (function walk(n, d) {
       if (!n || d > 64) return;
-      if (n !== node && dyn.has(pixiType(n))) {
+      if (n !== node && DEFAULT_DYNAMIC.includes(pixiType(n))) {
         const cr = rectOf(n); const v = cr && toViewport(app, cr);
         if (v) { maskRects.push(v); return; }                 // mask the whole dynamic subtree
       }

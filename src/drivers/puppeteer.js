@@ -12,7 +12,7 @@ import { diff as coreDiff } from '../core/index.js';
 import { engineCapabilities } from '../capabilities.js';
 import { signature, visualVerdict } from '../sensors/pixel.js';
 import { parseDur } from '../core/eval-cond.js';   // pure duration grammar ('2m'/'500ms'/n) — the same one samplers and eval timeouts use
-import { installTop } from '../core/profile.js';   // the top-frame installer — self-contained, passed to frame.evaluate by source
+import { installTop } from '../core/profile.js';   // the outer page's eval context — self-contained, passed to frame.evaluate by source
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // `p`, or `dflt` if it takes longer than `ms`. The timer is CLEARED once `p` answers: a pending timer keeps the
@@ -66,57 +66,18 @@ async function coerceProfileItem(it) {
   }
   return [];
 }
-// A profile crosses into the page as JSON, which DROPS functions. Accept a function wherever a source
-// string is expected (a helper's impl, a check, detect, enter's done/when/do) and turn it into source here.
-// Only CLOSURE-FREE functions round-trip (they run in-page, where your module's variables don't exist).
-// fn.toString() of an object-method SHORTHAND (`helpers: { model(name) {…} }`) is `model(name) {…}` — not an
-// expression, so it can't be compiled in-page. Turn it into a function expression; arrows and `function`s pass.
-export function fnSrc(fn) {
-  const src = fn.toString();
-  if (/^(async\s+)?function\b/.test(src) || /^(async\s*)?(\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>/.test(src)) return src;
-  const m = /^(async\s+)?(\*\s*)?([A-Za-z_$][\w$]*)\s*\(/.exec(src);
-  if (m) return `${m[1] ? 'async ' : ''}function${m[2] ? '*' : ''} ${src.slice(m[0].length - 1 - m[3].length)}`;
-  return src;
-}
-const toSrc = (v, call) => (typeof v === 'function' ? (call ? `(${fnSrc(v)})()` : fnSrc(v)) : v);
-export function profileToInjectable(p) {
-  if (!p || typeof p !== 'object') return p;
-  const out = { ...p };
-  if (p.detect != null) out.detect = toSrc(p.detect, true);
-  if (p.helpers) {
-    out.helpers = {};
-    for (const [k, h] of Object.entries(p.helpers)) {
-      out.helpers[k] = typeof h === 'function' ? { impl: fnSrc(h) }
-        : typeof h === 'string' ? { impl: h }
-          : { ...h, impl: toSrc(h.impl), ...(h.check != null ? { check: toSrc(h.check, true) } : {}) };
-    }
-  }
-  if (p.preboot) {
-    out.preboot = {};
-    for (const [k, v] of Object.entries(p.preboot)) {
-      const asSrc = (x) => (typeof x === 'function' ? `(${fnSrc(x)})();` : x);
-      out.preboot[k] = (v && typeof v === 'object') ? { ...v, src: asSrc(v.src) } : asSrc(v);
-    }
-  }
-  if (p.top && p.top.helpers) {
-    out.top = { ...p.top, helpers: {} };
-    for (const [k, h] of Object.entries(p.top.helpers)) {
-      out.top.helpers[k] = typeof h === 'function' ? { impl: fnSrc(h) }
-        : typeof h === 'string' ? { impl: h }
-          : { ...h, impl: toSrc(h.impl), ...(h.check != null ? { check: toSrc(h.check, true) } : {}) };
-    }
-  }
-  if (p.enter) out.enter = { ...p.enter, done: toSrc(p.enter.done, true), steps: (p.enter.steps || []).map((st) => ({ ...st, when: toSrc(st.when, true), do: toSrc(st.do, true) })) };
-  return out;
-}
+// A profile crosses into the page as JSON, which DROPS functions — a dropped `detect` would mean "applies everywhere".
+const noFunctions = (p) => {
+  JSON.stringify(p, (k, v) => { if (typeof v === 'function') throw new Error(`profile ${(p && p.kind) || '(unnamed)'}: ${k} is a function — write it as a source string`); return v; });
+  return p;
+};
 // Wrap each profile's preboot entries into self-guarded scripts: run only when `match` (a regex on
 // location.href) holds, record {ran} / {error} in window.__copsePreboot[name], never throw into the page.
 export function prebootSources(list) {
   const out = [];
   for (const p of list || []) {
     for (const [name, spec] of Object.entries((p && p.preboot) || {})) {
-      const raw = typeof spec === 'string' || typeof spec === 'function' ? spec : spec && spec.src;
-      const src = typeof raw === 'function' ? `(${fnSrc(raw)})();` : raw;
+      const src = typeof spec === 'string' ? spec : spec && spec.src;
       if (!src) continue;
       const match = spec && typeof spec === 'object' && spec.match ? String(spec.match) : '';
       const id = `${(p && p.kind) || 'session'}.${name}`; const key = JSON.stringify(id);
@@ -125,7 +86,7 @@ export function prebootSources(list) {
   }
   return out;
 }
-// connect({preboot}) / reload({preboot}) / --preboot accept: an object {name: src | {match, src} | fn}, a
+// connect({preboot}) / reload({preboot}) / --preboot accept: an object {name: src | {match, src}}, a
 // file path (.js/.mjs — its text is the script, named after the file), or a bare source string ('inline').
 // Anything that LOOKS like a file path must exist (a typo'd path used to run as "inline source" — a syntax
 // error that never even recorded itself), and every session preboot is compiled here first, so a broken one
@@ -141,9 +102,8 @@ export function coercePreboot(v) {
     out = looksLikePath ? { [s.replace(/.*[/\\]/, '').replace(/\.m?js$/, '')]: readFileSync(s, 'utf8') } : { inline: s };
   }
   for (const [name, spec] of Object.entries(out)) {
-    const raw = typeof spec === 'string' || typeof spec === 'function' ? spec : spec && spec.src;
-    const src = typeof raw === 'function' ? `(${fnSrc(raw)})();` : raw;
-    if (typeof src !== 'string' || !src) throw new Error(`preboot ${name}: needs JS statements (a string), a closure-free function, or {match, src}`);
+    const src = typeof spec === 'string' ? spec : spec && spec.src;
+    if (typeof src !== 'string' || !src) throw new Error(`preboot ${name}: needs JS statements (a string) or {match, src}`);
     // eslint-disable-next-line no-new-func
     try { new Function(src); } catch (e) { throw new Error(`preboot ${name} does not compile: ${(e && e.message) || e}`); }
     if (spec && typeof spec === 'object' && spec.match != null) { try { new RegExp(String(spec.match)); } catch (e) { throw new Error(`preboot ${name}.match is not a valid regex: ${(e && e.message) || e}`); } }
@@ -157,7 +117,7 @@ export async function resolveProfiles(opts = {}) {
   if (existsSync(cwdFile)) items.push(...await loadModuleProfiles(pathToFileURL(cwdFile).href));
   const own = new URL('../../copse.profiles.mjs', import.meta.url);
   if (existsSync(fileURLToPath(own)) && fileURLToPath(own) !== cwdFile) items.push(...await loadModuleProfiles(own.href));
-  return items.map(profileToInjectable);
+  return items.map(noFunctions);
 }
 
 // Server-side filter for the captured console rows — applied in THIS Node process so a chatty game's 65KB
@@ -165,7 +125,7 @@ export async function resolveProfiles(opts = {}) {
 // tail; `arg` is an options object or a bare number (back-compat: a `since` index).
 function filterLogs(buf, arg) {
   const o = typeof arg === 'number' ? { since: arg } : (arg || {});
-  let out = buf.slice(o.since || 0);
+  let out = o.since > 0 ? buf.filter((l) => l.i >= o.since) : buf.slice(o.since || 0);   // `i` numbers every row ever logged: a position in the ring would skip news once it is full
   if (o.level) { const levels = [].concat(o.level); out = out.filter((l) => levels.includes(l.level)); }
   if (o.grep) { let re = null; try { re = new RegExp(o.grep, 'i'); } catch { /* literal */ } out = out.filter((l) => (re ? re.test(l.text || '') : (l.text || '').includes(o.grep))); }
   if (o.tail) out = out.slice(-o.tail);
@@ -240,7 +200,7 @@ export async function browseTabs({ browserURL, browserWSEndpoint } = {}) {
  * patchClear (harness + mast), visualCheck/captureBaseline (mast) — plus `page`, `frame` (the frame cc was
  * found in — may be a nested/cross-origin iframe), `browser`, `lastEnter`, `lastWake` and `close()`.
  * @param {string} url
- * @param {{engine?:'cocos'|'pixi'|'auto'|'none', bundlePath?:string|URL, executablePath?:string, browserURL?:string, browserWSEndpoint?:string, attach?:boolean, match?:string, pick?:number, attachTries?:number, headless?:any, viewport?:any, fpsCap?:number, timeout?:number, bootTries?:number, rebootTries?:number, readyTries?:number, readyTimeout?:number, installTimeout?:number, opTimeout?:number, rebootCooldown?:number, pauseProbeMs?:number, injectStallMs?:number, profiles?:any[], preboot?:any, enter?:boolean, maxLogs?:number, settle?:boolean|{maxMs?:number,interval?:number}}} [opts]
+ * @param {{onOpen?:(giveBack:()=>Promise<any>)=>void, engine?:'cocos'|'pixi'|'auto'|'none', bundlePath?:string|URL, executablePath?:string, browserURL?:string, browserWSEndpoint?:string, attach?:boolean, match?:string, pick?:number, attachTries?:number, headless?:any, viewport?:any, fpsCap?:number, timeout?:number, bootTries?:number, rebootTries?:number, readyTries?:number, readyTimeout?:number, opTimeout?:number, rebootCooldown?:number, pauseProbeMs?:number, injectStallMs?:number, profiles?:any[], preboot?:any, enter?:boolean, maxLogs?:number, settle?:boolean|{maxMs?:number,interval?:number}}} [opts]
  *        `engine` picks the lane: 'cocos' (default), 'pixi', or 'auto' to detect from the page. See
  *        docs/ENGINES.md — the resolved value and what it implies are readable as cp.engine/cp.capabilities.
  *        The waits, and why each is the size it is. The rule they all follow: fail LOUD rather than long —
@@ -252,7 +212,6 @@ export async function browseTabs({ browserURL, browserWSEndpoint } = {}) {
  *        rebootTries (15): the budget for EACH wait phase of a reboot after a navigation detached us. The
  *        game was alive moments ago, so this is deliberately much shorter; a failed reboot is recoverable
  *        (see rebootCooldown), so undershooting costs one visible retry, not a wedged session.
- *        installTimeout (10000): ms for the injected bundle to expose window.__copse.
  *        readyTries (25): seconds for the engine to build a scene on a cold boot — NOT a hard gate, it
  *        falls through (a scene that never appears is the caller's to judge via eval/snapshot).
  *        readyTimeout (5000): ms an in-page call waits on unfinished init before saying which phase it's
@@ -298,6 +257,9 @@ export async function connect(url, opts = {}) {
   // 'none' = WEB MODE: a plain page with no engine. Nothing is looked for or injected; `frame` is the top
   // page, and eval defaults to frame:'top' (the DOM builtins). The engine lanes below never see it.
   const web = engineOpt === 'none';
+  // Both read files the caller named: a wrong path throws here, before there is a browser to leave behind.
+  const profileList = web ? [] : await resolveProfiles(opts);   // profiles are per-game, a web page has none
+  const ownPreboot = opts.preboot ? coercePreboot(opts.preboot) : null;
   // 'auto' resolves DURING boot by probing the live page, so `engine` starts null and the rest of the
   // driver reads it through isPixi(). Everything that branches on the engine runs after bootInPage.
   const auto = engineOpt === 'auto';
@@ -308,14 +270,6 @@ export async function connect(url, opts = {}) {
   let installed = false;   // did `__copse` actually come up? false = no engine on the page (doctor's finding)
   const BUNDLE_FILE = { cocos: 'copse.inject.cocos.js', pixi: 'copse.inject.pixi.js' };
   const bundleCache = {};
-  // `bundlePath` names ONE bundle; `auto` may need EITHER. Rather than silently guessing which engine
-  // the caller's bundle is for (and then failing deep inside boot), refuse the combination up front.
-  // `doctor` correspondingly only forces auto when no bundlePath was given — the earlier version
-  // forced it unconditionally, so `doctor --bundlePath …` always died with "run `npm run build` first
-  // (or pass bundlePath)", contradicting the invocation the user had just typed.
-  if (opts.bundlePath && auto) {
-    throw new Error("bundlePath pins a single inject bundle, so it can't be combined with engine:'auto' — pass engine:'cocos' or engine:'pixi' alongside it.");
-  }
   const bundleFor = (e) => {
     if (bundleCache[e]) return bundleCache[e];
     const file = BUNDLE_FILE[e];
@@ -354,6 +308,8 @@ export async function connect(url, opts = {}) {
   // failed connect made plain `node` hang at exit — an infinite wait hiding behind a clean error message),
   // and in launch mode it's an orphaned Chrome. Every post-browser throw in this function goes through
   // here; keep it that way if you add another.
+  if (opts.onOpen) opts.onOpen(giveBack);   // for a caller that may be ended by a signal, also while this is still connecting
+
   const bail = async (e) => {
     try { await giveBack(); } catch { /* the original failure is the one worth reporting */ }
     throw e;
@@ -436,7 +392,8 @@ export async function connect(url, opts = {}) {
   // logWindows: per-action collectors — a window keeps its OWN rows even after the ring buffer shift()s
   // its front off (an absolute index into `logs` slides once >maxLogs rows arrive mid-window).
   const logWindows = new Set();
-  const cap = (level, text, extra) => { const row = { level, text, t: Date.now(), ...extra }; logs.push(row); if (logs.length > (opts.maxLogs ?? 2000)) logs.shift(); for (const w of logWindows) w.push(row); };
+  let logged = 0;
+  const cap = (level, text, extra) => { const row = { i: logged++, level, text, t: Date.now(), ...extra }; logs.push(row); if (logs.length > (opts.maxLogs ?? 2000)) logs.shift(); for (const w of logWindows) w.push(row); };
   page.on('console', (m) => { try { cap(m.type(), m.text()); } catch {} });
   page.on('pageerror', (e) => cap('pageerror', e.message, { stack: e.stack }));
 
@@ -456,8 +413,6 @@ export async function connect(url, opts = {}) {
   // navigation wipes the page). Empty unless a copse.profiles.mjs / opts.profiles exists. Resolved HERE,
   // before the first navigation, because a profile's PREBOOT scripts must be registered before the game's
   // own scripts run.
-  // Profiles are per-game, so a web page has none. A typo'd --profile path throws here, post-browser.
-  const profileList = web ? [] : await guard(() => resolveProfiles(opts));
   // PREBOOT: scripts that must run before the game boots (a hook on a global setter, a forced language, a
   // frame recorder). Two sources, one mechanism:
   //   • every profile's `preboot` — which profile applies is only known AFTER boot (detect needs the
@@ -481,7 +436,7 @@ export async function connect(url, opts = {}) {
     }
   };
   await registerPreboot(prebootSources(profileList));
-  if (opts.preboot) await registerPreboot(prebootSources([{ kind: 'session', preboot: coercePreboot(opts.preboot) }]));
+  if (ownPreboot) await registerPreboot(prebootSources([{ kind: 'session', preboot: ownPreboot }]));
 
   // guard(): the most common connect failure of all (dev server down / a url that times out) — it must
   // not orphan the Chrome we just launched.
@@ -627,7 +582,7 @@ export async function connect(url, opts = {}) {
       if (auto && e) { engine = e; engineDetected = true; }
     }
     // But if NOTHING answered, injecting anywhere is hopeless — we just spent the entire find budget
-    // proving no engine is in this tab, and waiting another installTimeout for a __copse that cannot appear
+    // proving no engine is in this tab, and waiting again for a __copse that cannot appear
     // adds silence to a question already answered. Say so instead. (Measured: this alone was 10s of the
     // 25s a single op paid after a reload landed mid-rebuild.)
     //
@@ -682,12 +637,9 @@ export async function connect(url, opts = {}) {
       else if (window.cc && window.cc.director) window.copse.install(window.cc);
       return !!window.__copse;
     }, isPixi());
-    // installTimeout:0 must mean "don't wait", NOT "wait forever" — but puppeteer reads timeout:0 as
-    // DISABLE THE TIMEOUT, so passing it through inverts the option into an unbounded hang. Skip instead.
-    const installMs = opts.installTimeout ?? 10000;
     // The install step above already said whether __copse is up; only a not-yet needs waiting for (the bundle's
     // own poll is still looking). waitForFunction THROWS on timeout, so passing it proves the install.
-    if (!up && installMs > 0) { await frame.waitForFunction(() => !!window.__copse, { timeout: installMs }); up = true; }
+    if (!up) { await frame.waitForFunction(() => !!window.__copse, { timeout: 10000 }); up = true; }
     installed = up;   // only now: on a RE-boot a concurrent call must not read "not installed" (final) while this is still "not yet"
     // install the profiles (eval-context helpers + enter recipe) into the fresh __copse before anything
     // reads state. ALWAYS called (an empty list still records "no profile" for the card). A broken profile is
@@ -878,6 +830,8 @@ export async function connect(url, opts = {}) {
   // Bounding only the evaluate made the number a lie: `eval({timeout:'5s'})` could still burn readyGate
   // (5s) + a full reboot (~40s) before the 5s cap was even armed. A caller who says "5s" means the call,
   // not one interior step of it.
+  const lostInFlight = () => err('copse2: the page navigated while this call was IN FLIGHT — it may or may not have taken effect. If it mutates state (press/pm_set/pm_notify), verify before retrying: a blind retry can fire it twice. Reads are safe to just retry.',
+    { recoverable: true, code: 'interrupted' });
   const evWith = async (deadlineMs, fn, ...a) => {
     deadlineMs = positive(deadlineMs, OP_TIMEOUT);
     // `sent` — the op has actually been handed to the page. Every claim the deadline/retry logic makes
@@ -918,10 +872,10 @@ export async function connect(url, opts = {}) {
         // context died — unknowable from here. Silently re-firing it was the old behavior, and for a
         // press/pm_set that's a double actuation; for a watch it silently restarted the whole window and
         // returned a timeline that starts AFTER the navigation. Hand the ambiguity to the caller instead.
-        if (det && sent) throw err('copse2: the page navigated while this call was IN FLIGHT — it may or may not have taken effect. If it mutates state (press/pm_set/pm_notify), verify before retrying: a blind retry can fire it twice. Reads are safe to just retry.',
-          { recoverable: true, code: 'interrupted' });
+        if (det && sent) throw lostInFlight();
         // Never sent (sync detached throw), or the fn provably died on a missing __copse (copseGone) —
-        // nothing ran, so a transparent reboot+retry is safe.
+        // nothing ran, so a transparent reboot+retry is safe — and a deadline that hits meanwhile may say so.
+        sent = false;
         await reboot(lastNavAt);
         if (!installed) throw notInstalled();   // same finding as above: this page has no engine to talk to
         if (abandoned) throw lateAbort();
@@ -931,6 +885,7 @@ export async function connect(url, opts = {}) {
           return await p;
         } catch (e2) {
           if (!isDetached(e2) && !(await copseGone())) throw e2;
+          if (sent && isDetached(e2)) throw lostInFlight();
           throw err('copse2: the page navigated AGAIN while this call was being retried — wait for it to settle, then retry.', { recoverable: true, code: 'reconnecting' });
         }
       }
@@ -1113,13 +1068,13 @@ export async function connect(url, opts = {}) {
   // The eval itself: runs `expr` in the cc frame with the eval context in scope (see cp.eval for errors).
   // The in-page half, shared by the game frame (holder '__copse') and any other frame (holder '__copseTop',
   // the outer page's context). Self-contained: it's serialized into whichever frame runs it.
-  // `topKey` (top frame only) = the helper set the caller expects there; anything else installed → nothing runs.
+  // `needTop` = its context must be there (a navigation wipes it); without it nothing runs.
   // An eval answers a failure instead of throwing it, so the "is __copse still there" question evWith asks after a
   // throw would never come up — a page that reloaded itself just kept saying `find is not defined`. So it is settled
   // here, BEFORE anything runs: throw, and evWith re-injects and sends the same expression for its first real run.
-  const EVAL_IN_PAGE = ([code, holderKey, topKey]) => {
+  const EVAL_IN_PAGE = ([code, holderKey, needTop]) => {
     if (holderKey === '__copse' && !window.__copse) throw new Error('copse2: window.__copse is gone from this page');
-    if (topKey != null && !(window.__copseTop && window.__copseTop.key === topKey)) return { staleTop: true };
+    if (needTop && !window.__copseTop) return { staleTop: true };
     const wrap = (v) => { let value = v; try { JSON.stringify(v); } catch { try { value = String(v); } catch { value = '[unserializable]'; } } return { ok: true, value }; };
     // Auto-wrap top-level `await` in an async IIFE (SUGGESTIONS #5) so `await fetch(...)` etc. just work
     // instead of "await is only valid in async functions". Try the expression form first (returns the
@@ -1147,7 +1102,7 @@ export async function connect(url, opts = {}) {
     } catch (e) { return { ok: false, error: (e && e.message) || String(e) }; }
   };
   // `frame` picks where the eval runs: omitted → the game frame (eval context + profile helpers); 'top' →
-  // the top page (the profile's `top.helpers` + DOM builtins — reaches a cross-origin parent the game frame
+  // the top page (with the DOM builtins — reaches a cross-origin parent the game frame
   // can't); any other string → the first frame whose URL contains it (plain eval, no context).
   const frameFor = (spec) => {
     if (spec === 'top') return page.mainFrame();
@@ -1155,46 +1110,15 @@ export async function connect(url, opts = {}) {
     if (!f) throw err(`copse2: no frame whose URL contains ${JSON.stringify(spec)} — frames: ${page.frames().map((x) => x.url()).join(' | ')}`, { code: 'no-frame' });
     return f;
   };
-  // The ACTIVE profile's top helpers, as the set the top frame should have. Which profile applies is only known
-  // after detect (possibly late), so ask the game frame until it names one; after that only a new document can
-  // change the answer, and a framenavigated says so. `key` names the set, so a frame holding another (or none —
-  // its page reloaded) is recognised and reinstalled.
-  // A game frame that lost its __copse can't name a profile: with top helpers at stake that is worth the re-inject
-  // (a throw is what evWith recovers on), without any it is not — the outer page of a dead game must stay quick to read.
-  let topKind = null, topKindNav = -1;
-  const anyTop = profileList.some((p) => p && p.top && p.top.helpers);
-  const topSet = async (deadline = OP_TIMEOUT) => {
-    if (!web && (topKind == null || topKindNav !== lastNavAt)) {
-      topKindNav = lastNavAt; topKind = null;   // null while asking: a concurrent call must ask too, not take the old page's answer
-      try {
-        topKind = await evWith(deadline, (need) => {
-          if (need && !window.__copse) throw new Error('copse2: window.__copse is gone from this page');
-          return window.__copseProfile && window.__copseProfile.active ? window.__copseProfile.active.kind : null;
-        }, anyTop);
-      } catch { topKind = null; }
-    }
-    const prof = topKind && profileList.find((p) => p && p.kind === topKind);
-    const helpers = (prof && prof.top && prof.top.helpers) || {};
-    return { kind: topKind, helpers, key: `${topKind || ''}|${Object.keys(helpers).join(',')}` };
-  };
-  // ALWAYS install — the DOM builtins ($ / $$ / rect / sleep / until / help) are promised for frame:'top'
-  // whether or not the profile brings top helpers.
-  const installTopSet = (set) => boundedPage(page.mainFrame().evaluate(installTop, set).catch(() => null));
-  const ensureTop = async () => {
-    const set = await topSet();
-    const have = await boundedPage(page.mainFrame().evaluate(() => (window.__copseTop ? window.__copseTop.key : null)).catch(() => null));
-    if (have !== set.key) await installTopSet(set);
-    return Object.keys(set.helpers).length ? set.kind : null;   // the card gets a `top` section only when there are helpers
-  };
+  const installTopCtx = () => boundedPage(page.mainFrame().evaluate(installTop).catch(() => null));
   const evalRaw = async (expr, o = {}) => {
     const deadline = positive(parseDur(o.timeout, OP_TIMEOUT), OP_TIMEOUT);
     if (!o.frame && web) o = { ...o, frame: 'top' };   // web mode: the page IS the top frame
     if (!o.frame) return evWith(deadline, EVAL_IN_PAGE, [expr, '__copse']);
     const f = frameFor(o.frame);
-    const set = f === page.mainFrame() ? await topSet(deadline) : null;
-    let r = await boundedPage(f.evaluate(EVAL_IN_PAGE, [expr, '__copseTop', set && set.key]), deadline);
-    if (r && r.staleTop) {   // the page refused to run it: its helpers aren't there (yet) → install, then run it for real
-      await installTopSet(set);
+    let r = await boundedPage(f.evaluate(EVAL_IN_PAGE, [expr, '__copseTop', f === page.mainFrame()]), deadline);
+    if (r && r.staleTop) {   // the page refused to run it: its context isn't there (yet) → install, then run it for real
+      await installTopCtx();
       r = await boundedPage(f.evaluate(EVAL_IN_PAGE, [expr, '__copseTop']), deadline);
     }
     if (r === TIMED_OUT) throw err(`copse2: eval in frame ${JSON.stringify(o.frame)} didn't return within ${Math.round(deadline / 1000)}s`, { code: 'op-timeout' });
@@ -1335,12 +1259,9 @@ export async function connect(url, opts = {}) {
     },
     snapshot: (o) => ev((o) => window.__copse.snapshot(o), o ?? {}),
     interactive: () => ev(() => window.__copse.interactive()),
-    // Which objects here were written by the GAME, and what is callable on them — minify-proof,
-    // because method names survive what mangles class names (docs/ENGINES.md §3). Both engines, but
-    // it answers a different question on each: on Pixi it's the ADDRESSING entry point (refs are
-    // positional gibberish); on Cocos refs are already readable, so its value is the RELEASE build,
-    // where component class names are mangled to `e`/`t` while their methods are not.
-    anchors: (o) => ev((o) => window.__copse.anchors(o), o ?? {}),
+    // Pixi only: which objects here were written by the GAME, and what is callable on them (docs/ENGINES.md §3).
+    // The addressing entry point there, because refs are positional.
+    anchors: () => ev(() => window.__copse.anchors()),
     press: (ref, o = {}) => mutate(() => ev(([r, oo]) => window.__copse.press(r, oo), [ref, o || {}])),
     call: (sel, ...a) => mutate(() => ev(([s, a]) => window.__copse.call(s, ...a), [sel, a])),
     // Arbitrary expression eval in the cc frame's MAIN WORLD (global scope) — NO pause, unlike the
@@ -1361,23 +1282,8 @@ export async function connect(url, opts = {}) {
       return r;
     },
     get: (sel) => ev((s) => window.__copse.get(s), sel),
-    // Best-effort reachability. Default: cheap touch z-order → { reachable, blockedBy, visible, occludedBy }.
-    // {visual:true} ALSO runs the pixel pass and returns the full "usable" verdict (reach ∧ what's on screen)
-    // — the old reachable_visual, folded in. `usable` is three-state; pass a `baseline` (from visual_baseline)
-    // to confirm the node's OWN art rather than just "something is drawn".
-    reachable: async (sel, o = {}) => {
-      const r = await ev((s) => window.__copse.reachable(s), sel);
-      if (!o || !o.visual) return r;
-      const v = await cp.visualCheck(sel, o);
-      const usable = r.reachable === false ? false          // a confident block → not usable
-        : r.reachable !== true ? 'unknown'                  // 'unsure' → copse2 couldn't tell; never a hard false
-          : v.visible === false ? false
-            : v.clear === true ? true
-              : v.clear === false ? false
-                : v.drawn === false ? false
-                  : 'unknown';                              // reachable+visible but no baseline to confirm the art
-      return { ...r, usable, visual: v };
-    },
+    // Best-effort reachability by touch z-order → { reachable, blockedBy, visible, occludedBy }.
+    reachable: (sel) => ev((s) => window.__copse.reachable(s), sel),
     probe: () => ev(() => window.__copse.probe()),                     // engine-coupling self-diagnostic (version + per-capability resolution)
     // console + page errors (all frames), server-side filtered (grep/level/tail/since) so a chatty
     // game doesn't blow the caller's token budget; a bare number stays `since`-index for back-compat.
@@ -1390,8 +1296,8 @@ export async function connect(url, opts = {}) {
     // The interface card: which profile applies, its helpers (live-checked on this page) and the builtins.
     help: async () => {
       if (web) {   // the top page's card: the DOM builtins (no profile, no game helpers)
-        await ensureTop();
-        const t = await boundedPage(page.mainFrame().evaluate(() => (window.__copseTop ? window.__copseTop.card() : null)).catch(() => null));
+        await installTopCtx();
+        const t = await boundedPage(page.mainFrame().evaluate(() => (window.__copseTop ? window.__copseTop.ctx.help() : null)).catch(() => null));
         return { mode: 'web', ...(t && t !== TIMED_OUT ? t : {}) };
       }
       const c = await ev(() => window.__copse.help());
@@ -1402,10 +1308,6 @@ export async function connect(url, opts = {}) {
         try { const t = await boundedPage(page.mainFrame().evaluate(read)); if (t && t !== TIMED_OUT) for (const k of Object.keys(t)) if (!seen[k]) seen[k] = t[k]; } catch { /* */ }
         c.preboot = prebootNames.map((name) => (seen[name] ? { name, ...seen[name] }
           : { name, ran: false, note: lastNavAt > prebootAt[name] ? 'did not run — its match fit no frame that has loaded since it was registered' : 'registered — runs on the next load (reload() in attach mode: this page was already loaded)' }));
-      }
-      if (await ensureTop()) {
-        const t = await boundedPage(page.mainFrame().evaluate(() => (window.__copseTop ? window.__copseTop.card() : null)).catch(() => null));
-        if (t && t !== TIMED_OUT) c.top = t;
       }
       return c;
     },
@@ -1428,6 +1330,7 @@ export async function connect(url, opts = {}) {
         let r = null, next = null; const look = Date.now() < settledAt;
         // the budget rides along with the tick: read separately it could fail after the step had already fired
         try { [r, next] = await ev((look) => { const c = window.__copse, r = c.enterTick({ look }); let b = null; try { b = c.enterBudget ? c.enterBudget() : null; } catch { /* keep the one we have */ } return [r, b]; }, look); } catch (e) { lastErr = (e && e.message) || String(e); }
+        if (r && r.badEnter) { lastEnter = { status: 'error', error: r.badEnter }; break; }
         if (r && r.noEnter) { lastEnter = { status: 'no-enter' }; break; }
         if (r && r.noProfile) { lastEnter = { status: 'no-profile', kinds: r.kinds, took: Date.now() - t0 }; break; }
         if (r && r.done) { lastEnter = { status: 'done', fired, took: Date.now() - t0 }; break; }
@@ -1540,7 +1443,6 @@ export async function connect(url, opts = {}) {
     // `!paused && !stalled` (a stalled/loading tab reads paused:false), or it will act on a not-yet-ready tree.
     // list all open tabs in the attached/launched browser → {index,url,title,active} (SUGGESTIONS B4).
     // Pre-attach reconnaissance (which of several look-alike tabs to match) and post-attach sanity.
-    tabs: () => listTabs(browser),
     // which tab attach chose ({url,title,index,of}; null when launched) — surfaced so a wrong pick shows now.
     attachedTab,
     // 'cocos'|'pixi', or NULL while `auto` is still resolving — attach mode's paused/stalled paths
@@ -1552,7 +1454,6 @@ export async function connect(url, opts = {}) {
     // instead of assuming Cocos: a frozen tripwire's refs are only
     // stable on Cocos (docs/ENGINES.md §3, §5). null engine (unresolved / no engine) zeroes everything.
     get capabilities() { return engineCapabilities(engineResolved ? engine : null); },
-    get engineResolved() { return engineResolved; },
     /** Await boot, then hand back the settled engine — what to use instead of racing the getter. */
     engineReady: async () => { try { await ready; } catch { /* boot failure is reported elsewhere */ } return engine; },
     get engineDetected() { return engineDetected; }, // false = nothing identified itself (auto fell back to cocos); doctor's key finding

@@ -55,12 +55,12 @@ export function makeReachable(cc) {
   const hasPtrListener = (n) => {
     const ep = n._eventProcessor; if (!ep) return false;
     const btn = Button ? n.getComponent(Button) : null;
-    for (const key of ['capturingTarget', 'bubblingTarget', '_capturingTarget', '_bubblingTarget']) {
+    for (const key of ['capturingTarget', 'bubblingTarget']) {
       const inv = ep[key]; if (!inv) continue;
-      const table = inv._callbackTable || inv.callbackTable; if (!table) continue;
+      const table = inv._callbackTable; if (!table) continue;
       for (const type of Object.keys(table)) {
         if (type !== 'click' && type.indexOf('touch-') !== 0) continue;
-        const infos = (table[type].callbackInfos || table[type]._callbackInfos) || [];
+        const infos = table[type].callbackInfos || [];
         for (const ci of infos) if (ci && !(btn && ci.target === btn)) return true;
       }
     }
